@@ -1,0 +1,572 @@
+class_name Climber
+extends Node3D
+## Grimpeur : quatre membres pilotés au stick (position, pas vitesse), corps placé automatiquement
+## au centre des appuis, fatigue par membre lue à la couleur, chute en pantin (points et liens).
+
+signal fell(height: float)
+signal note(text: String)
+signal summit
+signal hold_broken(pos: Vector3, n: Vector3)
+
+enum { LH, RH, LF, RF }
+const NAMES := ["Main gauche", "Main droite", "Pied gauche", "Pied droit"]
+const STICK_COL := [Color(0.35, 0.85, 1.0), Color(1.0, 0.85, 0.25), Color(1.0, 0.45, 0.85), Color(0.5, 1.0, 0.45)]
+const SIDE := [-1.0, 1.0, -1.0, 1.0]
+const L1 := [0.30, 0.30, 0.44, 0.44]  # bras, cuisse
+const L2 := [0.29, 0.29, 0.43, 0.43]  # avant-bras, jambe
+## Position de repos (stick au centre) et rayon couvert par le stick, en mètres dans le plan de la paroi.
+const REST := [Vector2(-0.12, 0.28), Vector2(0.12, 0.28), Vector2(-0.1, -0.55), Vector2(0.1, -0.55)]
+const REACH := [0.56, 0.56, 0.72, 0.72]
+const GRAB_R := 0.17     # distance main/prise pour saisir
+const BODY_GAP := 0.3    # distance du bassin à la paroi
+const SHAKE_DELAY := 0.4 # stick maintenu à fond vers le bas : secouer
+const COL_ARM := Color(0.22, 0.45, 0.6)
+const COL_LEG := Color(0.36, 0.3, 0.24)
+const COL_TIRED := Color(1.0, 0.55, 0.08)
+const COL_DEAD := Color(0.95, 0.07, 0.04)
+const LINKS := [[0, 1], [1, 2], [1, 3], [1, 4], [3, 4], [2, 9], [2, 10], [9, 10], [3, 9], [4, 10], [3, 10],
+		[4, 9], [0, 3], [0, 4], [3, 5], [5, 7], [4, 6], [6, 8], [9, 11], [11, 13], [10, 12], [12, 14]]
+
+var wall: Wall
+var attached: Array[bool] = [false, false, false, false]
+var anchor: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+var hold_id: Array[int] = [-2, -2, -2, -2]  # -1 : sol, -2 : rien
+var end_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+var fatigue: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var load: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var controlled: Array[bool] = [false, false, false, false]
+var stick: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+var shaking: Array[bool] = [false, false, false, false]
+var _bottom: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var B := Vector3(0, 1, 0.3)  # centre du corps
+var U := Vector3.UP          # axe du buste
+var falling := false
+var won := false
+var _t := 0.0
+var _rng := RandomNumberGenerator.new()
+
+# rendu
+var _limb_mat: Array[ShaderMaterial] = []
+var _limb: Array = []  # par membre : [haut, bas, articulation, extrémité]
+var _markers: Array[MeshInstance3D] = []
+var _torso: MeshInstance3D
+var _pack: MeshInstance3D
+var _head: MeshInstance3D
+var _hat: MeshInstance3D
+# pantin
+var _p := PackedVector3Array()
+var _pp := PackedVector3Array()
+var _rest: Array[float] = []
+
+
+func _ready() -> void:
+	_build_body()
+
+
+static func length(i: int) -> float:
+	return L1[i] + L2[i]
+
+
+func limb_color(i: int) -> Color:
+	var base: Color = COL_ARM if i < 2 else COL_LEG
+	var f := fatigue[i]
+	if f < 0.6:
+		return base.lerp(COL_TIRED, clampf((f - 0.1) / 0.5, 0.0, 1.0))
+	return COL_TIRED.lerp(COL_DEAD, (f - 0.6) / 0.4)
+
+
+func focus_point() -> Vector3:
+	if falling:
+		return _p[2]
+	return B
+
+
+# --- Commandes ---
+
+func stick_begin(i: int) -> void:
+	if falling or won:
+		return
+	controlled[i] = true
+	shaking[i] = false
+	_bottom[i] = 0.0
+	if attached[i]:
+		_release(i)
+
+
+func stick_move(i: int, v: Vector2) -> void:
+	stick[i] = v
+
+
+func stick_end(i: int) -> void:
+	if not controlled[i]:
+		return
+	controlled[i] = false
+	if shaking[i]:
+		shaking[i] = false
+	else:
+		_try_grab(i)
+	stick[i] = Vector2.ZERO
+
+
+func reset() -> void:
+	falling = false
+	won = false
+	_t = 0.0
+	for i in 4:
+		fatigue[i] = 0.0
+		controlled[i] = false
+		shaking[i] = false
+		stick[i] = Vector2.ZERO
+		_bottom[i] = 0.0
+	_attach(LH, wall.nearest_hold(-0.3, 1.8))
+	_attach(RH, wall.nearest_hold(0.32, 1.9))
+	for i in [LF, RF]:
+		var x: float = SIDE[i] * 0.15
+		anchor[i] = Vector3(x, 0.03, wall.depth(x, 0.0) + 0.14)
+		attached[i] = true
+		hold_id[i] = -1
+	B = Vector3(0.0, 1.05, wall.depth(0.0, 1.05) + BODY_GAP)
+	U = Vector3.UP
+	for i in 4:
+		end_pos[i] = anchor[i]
+	for k in 40:
+		_solve_body(0.1)
+	_draw_pose()
+
+
+func _attach(i: int, h: int) -> void:
+	if h < 0:
+		return
+	attached[i] = true
+	hold_id[i] = h
+	anchor[i] = wall.hold_pos[h]
+
+
+func _release(i: int) -> void:
+	attached[i] = false
+	hold_id[i] = -2
+
+
+func _try_grab(i: int) -> void:
+	var n := wall.normal(B.x, B.y)
+	var root := _root(i, B, U, _right(U, n))
+	var h := wall.find_hold(end_pos[i], GRAB_R, root, length(i) * 1.02)
+	if h >= 0:
+		_attach(i, h)
+	elif i >= LF and end_pos[i].y < 0.25:
+		anchor[i] = Vector3(end_pos[i].x, 0.03, end_pos[i].z)
+		attached[i] = true
+		hold_id[i] = -1
+
+
+# --- Simulation ---
+
+func _process(delta: float) -> void:
+	_t += delta
+	if falling:
+		_ragdoll(delta)
+		return
+	if won:
+		_draw_pose()
+		return
+	var n := wall.normal(B.x, B.y)
+	var r := _right(U, n)
+	for i in 4:
+		var root := _root(i, B, U, r)
+		if attached[i]:
+			end_pos[i] = anchor[i]
+			continue
+		var target: Vector3
+		var speed := 1.5
+		if controlled[i]:
+			var v := stick[i]
+			if v.y < -0.8 and v.length() > 0.9:
+				_bottom[i] += delta
+			else:
+				_bottom[i] = 0.0
+			shaking[i] = _bottom[i] > SHAKE_DELAY
+			if shaking[i]:
+				target = root + Vector3.DOWN * (length(i) * 0.85) + n * 0.25 + r * (sin(_t * 28.0) * 0.07)
+				speed = 4.0
+			else:
+				target = _stick_target(i, root, n)
+				speed = 2.8
+		else:
+			target = root + Vector3.DOWN * (length(i) * 0.9) + n * 0.12  # pend dans le vide
+		end_pos[i] = end_pos[i].move_toward(target, speed * delta)
+	_update_loads(wall.big_normal(B.y))
+	_update_fatigue(delta)
+	if _check_fall():
+		return
+	_solve_body(delta)
+	_update_lit(n)
+	if attached[LH] and attached[RH] and anchor[LH].y > 29.3 and anchor[RH].y > 29.3:
+		won = true
+		wall.set_lit({})
+		summit.emit()
+	_draw_pose()
+
+
+func _stick_target(i: int, root: Vector3, n: Vector3) -> Vector3:
+	var tup := (Vector3.UP - n * n.dot(Vector3.UP)).normalized()
+	var tr := tup.cross(n).normalized()
+	var o: Vector2 = REST[i] + stick[i] * REACH[i]
+	var p := root + tr * o.x + tup * o.y
+	p = wall.surface(p.x, p.y) + wall.normal(p.x, p.y) * 0.04
+	if p.y < 0.03:
+		p.y = 0.03
+	var d := p - root
+	var l := length(i) * 0.99
+	if d.length() > l:
+		p = root + d.normalized() * l
+	return p
+
+
+func _update_loads(n: Vector3) -> void:
+	var hands: Array[int] = []
+	var feet: Array[int] = []
+	for i in 4:
+		load[i] = 0.0
+		if attached[i]:
+			if i < 2:
+				hands.append(i)
+			else:
+				feet.append(i)
+	var fs := 0.0  # part du poids portée par les pieds
+	if not feet.is_empty():
+		fs = clampf(0.62 + n.y * 1.6, 0.12, 0.92)  # dalle : les pieds portent ; dévers : les bras
+		if feet.size() == 1:
+			fs *= 0.7
+		if hands.is_empty():
+			fs = 1.0
+		var ground := true
+		for f in feet:
+			if hold_id[f] != -1:
+				ground = false
+		if ground and B.y < 1.4:
+			fs = maxf(fs, 0.9)
+	for h in hands:
+		load[h] = (1.0 - fs) / hands.size()
+	for f in feet:
+		load[f] = fs / feet.size()
+
+
+func _update_fatigue(delta: float) -> void:
+	var n_att := 0
+	for i in 4:
+		if attached[i]:
+			n_att += 1
+	for i in 4:
+		if not attached[i]:
+			var rec := 0.16 if shaking[i] and n_att == 3 else 0.03
+			fatigue[i] = maxf(0.0, fatigue[i] - rec * delta)
+			continue
+		var h := hold_id[i]
+		var grip: float = 1.0 if h < 0 else Wall.GRIP[wall.hold_q[h]]
+		var arm := i < 2
+		var d := (load[i] / grip - (0.12 if arm else 0.4)) * (0.2 if arm else 0.08)
+		if d < 0.0 or h == -1:  # au sol, on ne se fatigue pas
+			d = -0.025
+		fatigue[i] = clampf(fatigue[i] + d * delta, 0.0, 1.0)
+		if h >= 0 and wall.hold_q[h] == Wall.FRIABLE and load[i] > 0.06:
+			wall.hold_stress[h] += delta
+			if wall.hold_stress[h] > wall.hold_break[h]:
+				hold_broken.emit(wall.break_hold(h), wall.hold_n[h])
+				note.emit("La prise cède !")
+				for j in 4:
+					if hold_id[j] == h:
+						_release(j)
+				continue
+		if fatigue[i] >= 1.0:
+			_release(i)
+			note.emit(NAMES[i] + " lâche !")
+
+
+## Chute : trois membres libres, ou plus aucune main hors d'une dalle. Près du sol, on se tient debout.
+func _check_fall() -> bool:
+	if B.y < 1.4:
+		return false
+	var hands := 0
+	var total := 0
+	for i in 4:
+		if attached[i]:
+			total += 1
+			if i < 2:
+				hands += 1
+	var fall := total <= 1
+	if hands == 0 and wall.big_normal(B.y).y < 0.2:
+		fall = true
+	if fall:
+		_start_fall()
+	return fall
+
+
+## Corps au centre des appuis (poussée automatique), puis contraintes de longueur des membres accrochés.
+func _solve_body(delta: float) -> void:
+	var sh := Vector3.ZERO
+	var sf := Vector3.ZERO
+	var nh := 0
+	var nf := 0
+	for i in 4:
+		if attached[i]:
+			if i < 2:
+				sh += anchor[i]
+				nh += 1
+			else:
+				sf += anchor[i]
+				nf += 1
+	var want := B
+	if nh > 0 and nf > 0:
+		want = (sh / nh + sf / nf) * 0.5
+		# on se redresse sur les pieds autant que les mains le permettent
+		want.y = maxf(want.y, minf(sf.y / nf + 0.85, sh.y / nh - 0.15))
+	elif nh > 0:
+		want = sh / nh + Vector3.DOWN * 0.75
+	elif nf > 0:
+		want = sf / nf + Vector3.UP * 0.95
+	var n := wall.normal(want.x, want.y)
+	want = wall.surface(want.x, want.y) + n * BODY_GAP
+	if not controlled.has(true):  # le corps reste en place pendant qu'on vise une prise
+		B = B.move_toward(want, 0.9 * delta)
+	var wu := Vector3.UP * 1.5
+	if nh > 0 and nf > 0:
+		wu += (sh / nh - sf / nf).normalized()
+	n = wall.normal(B.x, B.y)
+	wu = (wu - n * n.dot(wu)).normalized()
+	U = U.slerp(wu, minf(1.0, 4.0 * delta)).normalized()
+	var r := _right(U, n)
+	for it in 8:
+		for i in 4:
+			if not attached[i]:
+				continue
+			var d := anchor[i] - _root(i, B, U, r)
+			var l := length(i) * 0.98
+			if d.length() > l:
+				B += d.normalized() * (d.length() - l)
+		var s := wall.depth(B.x, B.y) + 0.22
+		if B.z < s:
+			B.z = s
+
+
+func _update_lit(n: Vector3) -> void:
+	var lit := {}
+	var r := _right(U, n)
+	for i in 4:
+		if not controlled[i] or shaking[i]:
+			continue
+		var root := _root(i, B, U, r)
+		for h in wall.holds_in(root, length(i)):
+			lit[h] = maxi(lit.get(h, 0), 1)
+		var best := wall.find_hold(end_pos[i], GRAB_R, root, length(i) * 1.02)
+		if best >= 0:
+			lit[best] = 2
+	wall.set_lit(lit)
+
+
+static func _right(u: Vector3, n: Vector3) -> Vector3:
+	return u.cross(n).normalized()
+
+
+static func _root(i: int, b: Vector3, u: Vector3, r: Vector3) -> Vector3:
+	if i < 2:
+		return b + u * 0.24 + r * (SIDE[i] * 0.19)
+	return b - u * 0.26 + r * (SIDE[i] * 0.1)
+
+
+static func _ik(a: Vector3, t: Vector3, l1: float, l2: float, pole: Vector3) -> Array[Vector3]:
+	var d := t - a
+	var dist := clampf(d.length(), 0.02, l1 + l2 - 0.001)
+	var dir := d.normalized() if d.length() > 0.001 else Vector3.DOWN
+	var x := (l1 * l1 - l2 * l2 + dist * dist) / (2.0 * dist)
+	var h := sqrt(maxf(l1 * l1 - x * x, 0.0))
+	var p := pole - dir * pole.dot(dir)
+	if p.length() < 0.001:
+		p = dir.cross(Vector3.RIGHT)
+	p = p.normalized()
+	return [a + dir * x + p * h, a + dir * dist]
+
+
+# --- Chute ---
+
+func _start_fall() -> void:
+	falling = true
+	for i in 4:
+		controlled[i] = false
+		shaking[i] = false
+		attached[i] = false
+	wall.set_lit({})
+	var n := wall.normal(B.x, B.y)
+	var pose := _pose()
+	var ends: Array = pose[5]
+	var mids: Array = pose[4]
+	var roots: Array = pose[3]
+	_p = PackedVector3Array([pose[2], pose[0], pose[1], roots[0], roots[1], mids[0], mids[1], ends[0], ends[1],
+			roots[2], roots[3], mids[2], mids[3], ends[2], ends[3]])
+	_pp = _p.duplicate()
+	var push := n * 0.012
+	for k in _p.size():
+		_pp[k] = _p[k] - push * (1.0 + _rng.randf() * 0.3)
+	_rest.clear()
+	for l in LINKS:
+		_rest.append(_p[l[0]].distance_to(_p[l[1]]))
+	fell.emit(B.y)
+
+
+func _ragdoll(delta: float) -> void:
+	var dt := minf(delta, 1.0 / 30.0)
+	var g := Vector3(0, -9.8, 0) * dt * dt
+	for k in _p.size():
+		var v := (_p[k] - _pp[k]) * 0.995
+		_pp[k] = _p[k]
+		_p[k] += v + g
+	for it in 12:
+		for li in LINKS.size():
+			var a: int = LINKS[li][0]
+			var b: int = LINKS[li][1]
+			var d := _p[b] - _p[a]
+			var l := d.length()
+			if l < 0.00001:
+				continue
+			var c := d * ((l - _rest[li]) / l * 0.5)
+			_p[a] += c
+			_p[b] -= c
+		for k in _p.size():
+			var q := _p[k]
+			if q.y < 0.04:
+				q.y = 0.04
+				_pp[k] = _pp[k].lerp(Vector3(q.x, _pp[k].y, q.z), 0.3)  # frottement au sol
+			if q.y < Wall.TOP and q.x > Wall.X_MIN and q.x < Wall.X_MAX:
+				var s := wall.depth(q.x, q.y) + 0.06
+				if q.z < s:
+					q.z = s
+			_p[k] = q
+	var chest := _p[1]
+	var pelvis := _p[2]
+	var r := (_p[4] - _p[3]).normalized()
+	_render(chest, pelvis, _p[0], r, [_p[3], _p[4], _p[9], _p[10]], [_p[5], _p[6], _p[11], _p[12]],
+			[_p[7], _p[8], _p[13], _p[14]])
+
+
+# --- Rendu ---
+
+func _build_body() -> void:
+	_torso = _part(BoxMesh.new(), Toon.mat(Color(0.75, 0.32, 0.18), 0.012))
+	_pack = _part(BoxMesh.new(), Toon.mat(Color(0.45, 0.33, 0.2), 0.012))
+	var hm := SphereMesh.new()
+	hm.radius = 0.11
+	hm.height = 0.24
+	hm.radial_segments = 10
+	hm.rings = 6
+	_head = _part(hm, Toon.mat(Color(0.86, 0.66, 0.52), 0.012))
+	var cap := SphereMesh.new()
+	cap.radius = 0.118
+	cap.height = 0.14
+	cap.is_hemisphere = true
+	cap.radial_segments = 10
+	cap.rings = 3
+	_hat = _part(cap, Toon.mat(Color(0.85, 0.2, 0.15), 0.008))
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 1.0
+	cyl.bottom_radius = 1.0
+	cyl.height = 1.0
+	cyl.radial_segments = 8
+	cyl.rings = 1
+	var joint := SphereMesh.new()
+	joint.radius = 1.0
+	joint.height = 2.0
+	joint.radial_segments = 8
+	joint.rings = 4
+	for i in 4:
+		var m := Toon.mat(COL_ARM if i < 2 else COL_LEG, 0.012)
+		_limb_mat.append(m)
+		var end_mesh: Mesh = joint if i < 2 else BoxMesh.new()
+		_limb.append([_part(cyl, m), _part(cyl, m), _part(joint, m), _part(end_mesh, m)])
+		var mk := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.035
+		sm.height = 0.07
+		mk.mesh = sm
+		var mm := StandardMaterial3D.new()
+		mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mm.albedo_color = STICK_COL[i]
+		mm.no_depth_test = true
+		mm.render_priority = 1
+		mk.material_override = mm
+		mk.visible = false
+		add_child(mk)
+		_markers.append(mk)
+
+
+func _part(mesh: Mesh, m: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = m
+	add_child(mi)
+	return mi
+
+
+## [poitrine, bassin, tête, racines, coudes/genoux, mains/pieds, droite, normale]
+func _pose() -> Array:
+	var n := wall.normal(B.x, B.y)
+	var r := _right(U, n)
+	var jit := Vector3(sin(_t * 47.0), sin(_t * 53.0 + 1.0), 0.0)
+	var roots: Array[Vector3] = []
+	var mids: Array[Vector3] = []
+	var ends: Array[Vector3] = []
+	for i in 4:
+		var root := _root(i, B, U, r)
+		var e := end_pos[i]
+		if attached[i] and fatigue[i] > 0.7:
+			e += jit * ((fatigue[i] - 0.7) * 0.08)  # tremblement
+		var pole: Vector3
+		if i < 2:
+			pole = -U * 0.6 + n * 0.6 + r * (SIDE[i] * 0.5)
+		else:
+			pole = n + r * (SIDE[i] * 0.5) + U * 0.2
+		var res := _ik(root, e, L1[i], L2[i], pole)
+		roots.append(root)
+		mids.append(res[0])
+		ends.append(res[1])
+	return [B + U * 0.2, B - U * 0.26, B + U * 0.47 + n * 0.04, roots, mids, ends, r, n]
+
+
+func _draw_pose() -> void:
+	var p := _pose()
+	_render(p[0], p[1], p[2], p[6], p[3], p[4], p[5])
+
+
+func _render(chest: Vector3, pelvis: Vector3, head: Vector3, r: Vector3, roots: Array, mids: Array, ends: Array) -> void:
+	var u := (chest - pelvis).normalized()
+	var n := r.cross(u).normalized()
+	r = u.cross(n).normalized()
+	var c := (chest + pelvis) * 0.5 + u * 0.03
+	_torso.transform = Transform3D(Basis(r * 0.36, u * 0.6, n * 0.2), c)
+	_pack.transform = Transform3D(Basis(r * 0.3, u * 0.42, n * 0.17), c + u * 0.05 + n * 0.18)
+	_head.transform = Transform3D(Basis(r, u, n), head)
+	_hat.transform = Transform3D(Basis(r, u, n), head + u * 0.01)
+	for i in 4:
+		var parts: Array = _limb[i]
+		var arm := i < 2
+		_seg(parts[0], roots[i], mids[i], 0.055 if arm else 0.075)
+		_seg(parts[1], mids[i], ends[i], 0.045 if arm else 0.06)
+		var jr := 0.05 if arm else 0.065
+		parts[2].transform = Transform3D(Basis.from_scale(Vector3.ONE * jr), mids[i])
+		if arm:
+			parts[3].transform = Transform3D(Basis.from_scale(Vector3.ONE * 0.055), ends[i])
+		else:
+			parts[3].transform = Transform3D(Basis(r * 0.1, u * 0.08, n * 0.24), ends[i] + n * 0.05)
+		_limb_mat[i].set_shader_parameter("albedo", limb_color(i))
+		_markers[i].visible = controlled[i]
+		_markers[i].position = ends[i]
+
+
+static func _seg(mi: MeshInstance3D, a: Vector3, b: Vector3, radius: float) -> void:
+	var d := b - a
+	var l := maxf(d.length(), 0.001)
+	var y := d / l
+	var x := y.cross(Vector3.BACK)
+	if x.length() < 0.01:
+		x = y.cross(Vector3.RIGHT)
+	x = x.normalized()
+	var z := x.cross(y)
+	mi.transform = Transform3D(Basis(x * radius, y * l, z * radius), (a + b) * 0.5)
