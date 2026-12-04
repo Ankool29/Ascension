@@ -5,15 +5,18 @@ extends Control
 
 signal camera_drag(rel: Vector2)
 signal camera_pinch(factor: float)
+signal study(on: bool)          # bouton œil : étudier la voie
+signal study_pan(dy: float)     # glisser le doigt sur l'œil : suivre la voie
 
 const LABELS := ["MG", "MD", "PG", "PD", "CORPS"]
 const BODY := 4
+const EYE := 5
 const BODY_COL := Color(0.95, 0.95, 0.95)
 
 var climber: Climber
 var _touch := {}  # index du doigt -> stick (0..4) ou -1 (caméra)
 var _cam := {}    # index du doigt -> position (doigts caméra)
-var _val: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]  # repère écran
+var _val: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]  # repère écran
 
 
 func _ready() -> void:
@@ -25,12 +28,15 @@ func center(i: int) -> Vector2:
 	var s := get_viewport_rect().size
 	if i == BODY:
 		return Vector2(s.x * 0.5, s.y * 0.8275)
+	if i == EYE:
+		return Vector2(s.x * 0.5, s.y * 0.955)
 	return Vector2(s.x * (0.22 if i % 2 == 0 else 0.78), s.y * (0.755 if i < 2 else 0.9))
 
 
 func radius(i := 0) -> float:
 	var s := get_viewport_rect().size
-	return minf(s.x * 0.15, s.y * 0.066) * (0.62 if i == BODY else 1.0)
+	var k := 0.62 if i == BODY else (0.42 if i == EYE else 1.0)
+	return minf(s.x * 0.15, s.y * 0.066) * k
 
 
 func top_of_sticks() -> float:
@@ -40,7 +46,7 @@ func top_of_sticks() -> float:
 func _pick(pos: Vector2) -> int:
 	var best := -1
 	var bd := 1.4
-	for i in 5:
+	for i in 6:
 		if _touch.values().has(i):
 			continue
 		var d := pos.distance_to(center(i)) / radius(i)
@@ -66,7 +72,9 @@ func _input(e: InputEvent) -> void:
 		if e.pressed:
 			var s := _pick(e.position)
 			_touch[e.index] = s
-			if s == BODY:
+			if s == EYE:
+				study.emit(true)
+			elif s == BODY:
 				climber.body_begin()
 				_apply(s, e.position)
 			elif s >= 0:
@@ -76,7 +84,9 @@ func _input(e: InputEvent) -> void:
 				_cam[e.index] = e.position
 		elif _touch.has(e.index):
 			var s: int = _touch[e.index]
-			if s == BODY:
+			if s == EYE:
+				study.emit(false)
+			elif s == BODY:
 				climber.body_end()
 				_val[s] = Vector2.ZERO
 			elif s >= 0:
@@ -86,7 +96,9 @@ func _input(e: InputEvent) -> void:
 			_cam.erase(e.index)
 	elif e is InputEventScreenDrag and _touch.has(e.index):
 		var s: int = _touch[e.index]
-		if s >= 0:
+		if s == EYE:
+			study_pan.emit(e.relative.y)
+		elif s >= 0:
 			_apply(s, e.position)
 		elif _cam.size() >= 2:
 			var other: int = -1
@@ -136,3 +148,18 @@ func _draw() -> void:
 	var bk := bc + _val[BODY] * br
 	draw_circle(bk, br * 0.38, Color(0.75, 0.32, 0.18))
 	draw_arc(bk, br * 0.38, 0.0, TAU, 24, BODY_COL, 2.5, true)
+	# bouton œil
+	var ec := center(EYE)
+	var er := radius(EYE)
+	var on := _touch.values().has(EYE)
+	draw_circle(ec, er, Color(1, 1, 1, 0.4) if on else Color(0, 0, 0, 0.35))
+	draw_arc(ec, er, 0.0, TAU, 32, BODY_COL, 2.5, true)
+	var eye := PackedVector2Array()
+	for k in 17:  # paupière du haut puis du bas
+		var a := PI * k / 16.0
+		eye.append(ec + Vector2(-cos(a) * er * 0.68, -sin(a) * er * 0.38))
+	for k in 17:
+		var a := PI * k / 16.0
+		eye.append(ec + Vector2(cos(a) * er * 0.68, sin(a) * er * 0.38))
+	draw_polyline(eye, BODY_COL, 2.5, true)
+	draw_circle(ec, er * 0.2, BODY_COL)

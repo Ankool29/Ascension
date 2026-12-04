@@ -12,6 +12,8 @@ Jeu d'escalade-survie en 3D inspiré de Cairn (The Game Bakers), pensé pour le 
 - Un petit stick corps, au centre : il déplace le bassin dans ce que les membres permettent (la poussée automatique
   s'arrête tant qu'on le tient). Un coup sec puis relâcher lance un jeté : élan qui allonge la portée un court instant,
   au prix d'endurance.
+- Bouton œil : on étudie la voie (caméra qui recule, glisser pour suivre la voie). C'est le seul moyen de
+  repérer les prises friables, qui ressemblent sinon à des prises ordinaires.
 - Deux membres libres : l'endurance fond ; trois membres libres : chute.
 - Le haut de l'écran sert à voir la paroi : un doigt fait tourner la caméra, deux doigts zooment.
 

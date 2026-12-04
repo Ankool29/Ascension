@@ -11,7 +11,8 @@ const CELL := 0.5  # grille de recherche des prises
 
 enum { BONNE, MOYENNE, FRIABLE }
 const GRIP := [1.0, 0.72, 0.85]  # une prise moyenne fatigue comme si elle portait 1/0,72 du poids
-const Q_COLOR := [Color(0.96, 0.9, 0.74), Color(0.58, 0.58, 0.56), Color(0.72, 0.42, 0.28)]
+## Couleurs : bonne (claire), moyenne et friable non repérée (grises), friable repérée à l'œil (brun-rouge).
+const Q_COLOR := [Color(0.96, 0.9, 0.74), Color(0.58, 0.58, 0.56), Color(0.72, 0.38, 0.26)]
 
 const PROF_Y0 := -3.0
 const PROF_STEP := 0.1
@@ -24,6 +25,7 @@ var hold_pos := PackedVector3Array()
 var hold_n := PackedVector3Array()
 var hold_q := PackedInt32Array()
 var hold_alive: Array[bool] = []
+var hold_known: Array[bool] = []  # friable repérée en étudiant la voie (le reste d'un essai à l'autre)
 var hold_stress := PackedFloat32Array()  # secondes passées sous charge (prises friables)
 var hold_break := PackedFloat32Array()   # charge tenue avant de céder
 var _size := PackedFloat32Array()
@@ -237,6 +239,7 @@ func _add_hold(x: float, y: float, q: int, s: float, rng: RandomNumberGenerator)
 	hold_n.append(n)
 	hold_q.append(q)
 	hold_alive.append(true)
+	hold_known.append(false)
 	hold_stress.append(0.0)
 	hold_break.append(rng.randf_range(2.5, 6.0))
 	_size.append(s)
@@ -254,7 +257,7 @@ func _build_holds() -> void:
 	_mm.instance_count = hold_pos.size()
 	for i in hold_pos.size():
 		_mm.set_instance_transform(i, _hold_xform(i))
-		_mm.set_instance_color(i, Q_COLOR[hold_q[i]])
+		_mm.set_instance_color(i, hold_color(i))
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = _mm
 	mmi.material_override = rock_mat
@@ -266,6 +269,18 @@ func _hold_xform(i: int) -> Transform3D:
 	var b := Basis.looking_at(-hold_n[i], Vector3.UP)
 	b = b * Basis(Vector3.BACK, _rot[i]) * Basis.from_scale(Vector3(s * 1.25, s * 0.85, s * 0.6))
 	return Transform3D(b, hold_pos[i])
+
+
+func hold_color(i: int) -> Color:
+	if hold_q[i] == FRIABLE and not hold_known[i]:
+		return Q_COLOR[MOYENNE]  # une friable ressemble à une prise ordinaire tant qu'on ne l'a pas étudiée
+	return Q_COLOR[hold_q[i]]
+
+
+func reveal(i: int) -> void:
+	hold_known[i] = true
+	if hold_alive[i] and not _lit.has(i):
+		_mm.set_instance_color(i, hold_color(i))
 
 
 func holds_in(center: Vector3, radius: float) -> Array[int]:
@@ -311,9 +326,9 @@ func nearest_hold(x: float, y: float) -> int:
 func set_lit(levels: Dictionary) -> void:
 	for i: int in _lit:
 		if not levels.has(i) and hold_alive[i]:
-			_mm.set_instance_color(i, Q_COLOR[hold_q[i]])
+			_mm.set_instance_color(i, hold_color(i))
 	for i: int in levels:
-		var base: Color = Q_COLOR[hold_q[i]]
+		var base: Color = hold_color(i)
 		if levels[i] == 2:
 			_mm.set_instance_color(i, Color(1.7, 1.5, 0.5))
 		else:
@@ -335,5 +350,5 @@ func restore() -> void:
 			hold_alive[i] = true
 			_mm.set_instance_transform(i, _hold_xform(i))
 		hold_stress[i] = 0.0
-		_mm.set_instance_color(i, Q_COLOR[hold_q[i]])
+		_mm.set_instance_color(i, hold_color(i))
 	_lit = {}

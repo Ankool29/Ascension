@@ -15,6 +15,10 @@ var _msg_t := 0.0
 var _reset_in := -1.0
 var _best := 0.0
 var _time := 0.0
+var studying := false   # bouton œil tenu : on étudie la voie
+var _study_off := 0.0   # hauteur regardée au-dessus du grimpeur (m)
+var _study_k := 0.0     # 0 : caméra normale, 1 : caméra d'étude
+var _seen := {}         # prise friable -> secondes passées sous le regard
 var _chunks: Array = []  # [MeshInstance3D, vitesse, durée restante]
 
 
@@ -120,6 +124,12 @@ func _ui() -> void:
 		pitch = clampf(pitch + rel.y * 0.004, -1.0, 1.1))
 	sticks.camera_pinch.connect(func(f: float) -> void:
 		dist = clampf(dist / f, 2.2, 10.0))
+	sticks.study.connect(func(on: bool) -> void:
+		studying = on
+		_study_off = 0.0
+		_seen.clear())
+	sticks.study_pan.connect(func(dy: float) -> void:
+		_study_off = clampf(_study_off - dy * 0.025, -6.0, 12.0))
 	_alt = Label.new()
 	_alt.position = Vector2(24, 40)
 	_alt.add_theme_font_size_override("font_size", 30)
@@ -197,13 +207,43 @@ func _process(delta: float) -> void:
 
 
 func _update_camera(delta: float) -> void:
-	_focus = _focus.lerp(climber.focus_point(), minf(1.0, 3.0 * delta))
-	var dir := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
-	var pos := _focus + dir * dist
+	_study_k = move_toward(_study_k, 1.0 if studying and not climber.falling else 0.0, delta * 2.5)
+	var k := smoothstep(0.0, 1.0, _study_k)
+	var target := climber.focus_point()
+	var d := dist
+	var y := yaw
+	var p := pitch
+	if k > 0.0:  # recul face à la paroi, regard sur la voie au-dessus du grimpeur
+		var sy := clampf(climber.B.y + 4.0 + _study_off, 2.0, Wall.TOP - 1.0)
+		target = target.lerp(wall.surface(climber.B.x, sy), k)
+		d = lerpf(dist, 9.0, k)
+		y = lerp_angle(yaw, 0.12, k)
+		p = lerpf(pitch, -0.05, k)
+	_focus = _focus.lerp(target, minf(1.0, 4.0 * delta))
+	var dir := Vector3(sin(y) * cos(p), sin(p), cos(y) * cos(p))
+	var pos := _focus + dir * d
 	if pos.y < Wall.TOP and pos.x > Wall.X_MIN and pos.x < Wall.X_MAX:
 		pos.z = maxf(pos.z, wall.depth(pos.x, maxf(pos.y, 0.0)) + 0.7)
 	pos.y = maxf(pos.y, 0.3)
 	cam.v_offset = 0.0
 	cam.look_at_from_position(pos, _focus, Vector3.UP)
 	# le grimpeur se place dans le haut de l'écran, au-dessus des sticks
-	cam.v_offset = -dist * 0.22
+	cam.v_offset = -d * 0.22 * (1.0 - k * 0.6)
+	if k > 0.9:
+		_study(delta)
+
+
+## Les prises friables regardées un moment depuis la caméra d'étude sont repérées.
+func _study(delta: float) -> void:
+	var found := 0
+	for h in wall.holds_in(_focus, 3.5):  # là où le regard se porte
+		if wall.hold_q[h] != Wall.FRIABLE or wall.hold_known[h]:
+			continue
+		if not cam.is_position_in_frustum(wall.hold_pos[h]):
+			continue
+		_seen[h] = _seen.get(h, 0.0) + delta
+		if _seen[h] > 0.8:
+			wall.reveal(h)
+			found += 1
+	if found > 0:
+		_say("Prise friable repérée" if found == 1 else "%d prises friables repérées" % found)
