@@ -23,6 +23,7 @@ const BODY_RANGE := 0.4  # déplacement du corps au stick corps (m)
 const JETE_TIME := 0.55  # durée de l'élan d'un jeté (s)
 const JETE_BONUS := 0.25 # portée gagnée au sommet de l'élan (m)
 const BODY_GAP := 0.3    # distance du bassin à la paroi
+const ANKLE := Vector2(0.13, 0.07)  # cheville par rapport à la pointe du pied (hors paroi, en haut)
 const SHAKE_DELAY := 0.4 # stick maintenu à fond vers le bas : secouer
 const COL_ARM := Color(0.22, 0.45, 0.6)
 const COL_LEG := Color(0.36, 0.3, 0.24)
@@ -666,6 +667,8 @@ func _pose() -> Array:
 		var e := end_pos[i]
 		if attached[i] and fatigue[i] > 0.7:
 			e += jit * ((fatigue[i] - 0.7) * 0.08)  # tremblement
+		if i >= LF:  # la jambe s'arrête à la cheville, en retrait de la pointe posée sur la prise
+			e += n * ANKLE.x + U * ANKLE.y
 		var pole: Vector3
 		if i < 2:
 			pole = -U * 0.6 + n * 0.6 + r * (SIDE[i] * 0.5)
@@ -706,7 +709,8 @@ func _render(chest: Vector3, pelvis: Vector3, head: Vector3, r: Vector3, roots: 
 		if arm:
 			parts[3].transform = Transform3D(Basis.from_scale(Vector3.ONE * 0.055), ends[i])
 		else:
-			parts[3].transform = Transform3D(Basis(r * 0.1, u * 0.08, n * 0.24), ends[i] + n * 0.05)
+			var toe: Vector3 = ends[i] - n * ANKLE.x - u * ANKLE.y
+			parts[3].transform = Transform3D(Basis(r * 0.1, u * 0.07, n * 0.24), toe + n * 0.11 + u * 0.03)
 		_limb_mat[i].set_shader_parameter("albedo", limb_color(i))
 		_markers[i].visible = controlled[i]
 		_markers[i].position = ends[i]
