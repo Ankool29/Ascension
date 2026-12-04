@@ -95,7 +95,7 @@ func _input(e: InputEvent) -> void:
 			elif s == BODY:
 				climber.body_end()
 				_val[s] = Vector2.ZERO
-			elif s >= 0:
+			elif s >= 0 and s < 4:
 				climber.stick_end(s)
 				_val[s] = Vector2.ZERO
 			_touch.erase(e.index)

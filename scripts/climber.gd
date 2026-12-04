@@ -25,6 +25,12 @@ const L2 := [0.29, 0.29, 0.43, 0.43]  # avant-bras, jambe
 ## Position de repos (stick au centre) et rayon couvert par le stick, en mètres dans le plan de la paroi.
 const REST := [Vector2(-0.12, 0.28), Vector2(0.12, 0.28), Vector2(-0.1, -0.55), Vector2(0.1, -0.55)]
 const REACH := [0.56, 0.56, 0.72, 0.72]
+## Zones atteignables, d'après les amplitudes articulaires (repère du membre : x vers l'extérieur, y vers le haut, m).
+const LEG_TOP := 0.15   # pied haut : au plus 15 cm au-dessus de la hanche (flexion de hanche ~120°)
+const LEG_IN := -0.12   # le pied ne passe pas sous l'autre jambe
+const ARM_LOW := -0.55  # la main ne descend pas bien plus bas que la hanche
+const ARM_IN := -0.2    # ni passer de l'autre côté, sauf au-dessus de l'épaule (main croisée devant le visage)
+const MIN_FOLD := [0.18, 0.18, 0.3, 0.3]  # coude plié au plus ~145°, genou ~140° : distance minimale
 const GRAB_R := 0.25     # distance entre le geste et la prise pour saisir
 const BODY_RANGE := 0.4  # déplacement du corps au stick corps (m)
 const JETE_TIME := 0.55  # durée de l'élan d'un jeté (s)
@@ -307,7 +313,10 @@ func can_reach(i: int, h: int, root: Vector3, n: Vector3) -> bool:
 	var pl := _plane(n)
 	var d := p - root
 	var v: Vector2 = (Vector2(d.dot(pl[1]), d.dot(pl[0])) - REST[i]) / (REACH[i] + b)
-	return v.length() <= 1.08
+	if v.length() > 1.08:
+		return false
+	var lo := _local(i, root, p, n)
+	return _zone(i, lo).distance_to(lo) < 0.06
 
 
 ## Prise saisissable la plus proche de p, ou -1. Pendant un jeté, le corps file vers la prise visée :
@@ -527,11 +536,37 @@ func _process(delta: float) -> void:
 	rope.update(harness())
 
 
+## Ramène une position (repère du membre) dans ce que l'articulation permet.
+static func _zone(i: int, o: Vector2) -> Vector2:
+	var x := o.x
+	var y := o.y
+	if i >= LF:
+		y = minf(y, LEG_TOP)
+		x = clampf(x, LEG_IN, 0.3 + 0.55 * maxf(0.0, -y))  # écart ~45° jambe tendue, moins pied haut
+	else:
+		y = maxf(y, ARM_LOW)
+		x = maxf(x, ARM_IN - 0.35 * clampf(y / 0.4, 0.0, 1.0))
+	var mn: float = MIN_FOLD[i]
+	if Vector2(x, y).length() < mn:  # pli maximal du genou ou du coude : on s'éloigne vers le bas (pied) ou le haut (main)
+		var h := sqrt(maxf(mn * mn - x * x, 0.0))
+		y = -h if i >= LF else h
+	return Vector2(x, y)
+
+
+## Position de p dans le repère du membre i (x vers l'extérieur, y vers le haut).
+func _local(i: int, root: Vector3, p: Vector3, n: Vector3) -> Vector2:
+	var pl := _plane(n)
+	var d := p - root
+	return Vector2(d.dot(pl[1]) * SIDE[i], d.dot(pl[0]))
+
+
 func _stick_target(i: int, root: Vector3, n: Vector3) -> Vector3:
 	var tup := (Vector3.UP - n * n.dot(Vector3.UP)).normalized()
 	var tr := tup.cross(n).normalized()
 	var b := _bonus()
 	var o: Vector2 = REST[i] + stick[i] * (REACH[i] + b)
+	var z := _zone(i, Vector2(o.x * SIDE[i], o.y))
+	o = Vector2(z.x * SIDE[i], z.y)
 	var p := root + tr * o.x + tup * o.y
 	p = wall.surface(p.x, p.y) + wall.normal(p.x, p.y) * 0.04
 	if p.y < 0.03:
@@ -676,6 +711,10 @@ func _solve_body(delta: float) -> void:
 	if nh > 0 and nf > 0:
 		wu += (sh / nh - sf / nf).normalized()
 	n = wall.normal(B.x, B.y)
+	var r0 := _right(U, n)
+	for i in [LH, RH]:  # le buste se penche du côté de la main qui va loin
+		if controlled[i] and not attached[i]:
+			wu += r0 * (clampf((end_pos[i] - B).dot(r0), -0.6, 0.6) * 0.6)
 	wu = (wu - n * n.dot(wu)).normalized()
 	U = U.slerp(wu, minf(1.0, 4.0 * delta)).normalized()
 	var r := _right(U, n)
@@ -700,6 +739,13 @@ func _constrain(r: Vector3, bonus: float) -> void:
 		var l := length(i) * 0.98 + bonus
 		if d.length() > l:
 			B += d.normalized() * (d.length() - l)
+		# le corps se place pour que le membre reste dans une position possible
+		var n := wall.normal(B.x, B.y)
+		var lo := _local(i, _root(i, B, U, r), anchor[i], n)
+		var z := _zone(i, lo)
+		if z.distance_to(lo) > 0.001:
+			var pl := _plane(n)
+			B += pl[1] * ((lo.x - z.x) * SIDE[i]) + pl[0] * (lo.y - z.y)
 	var s := wall.depth(B.x, B.y) + 0.22
 	if B.z < s:
 		B.z = s
@@ -939,7 +985,9 @@ func _pose() -> Array:
 		if i < 2:
 			pole = -U * 0.6 + n * 0.6 + r * (SIDE[i] * 0.5)
 		else:
-			pole = -n * 0.7 + r * (SIDE[i] * 0.7) + U * 0.3  # genoux vers la paroi et en dehors
+			# genou vers la paroi et en dehors ; il monte quand le pied monte (pied haut)
+			var rise := clampf((e - root).dot(U) + 0.5, 0.0, 0.8)
+			pole = -n * 0.6 + r * (SIDE[i] * 0.8) + U * (0.25 + rise * 1.5)
 		var res := _ik(root, e, L1[i], L2[i], pole)
 		var m := res[0]
 		var s := wall.depth(m.x, m.y) + 0.07
