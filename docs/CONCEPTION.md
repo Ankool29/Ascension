@@ -25,6 +25,10 @@ Jeu d'escalade-survie en 3D inspiré de Cairn (The Game Bakers), pensé pour le 
   Ça ne marche que si les trois autres membres tiennent, et ils portent alors plus de poids.
   Relâcher avant le bord du stick vise une prise basse, sans secouer.
 
+## Repos
+- Vires (debout, mains libres), bacs (prises dorées très franches), coincements dans la fissure (lents mais solides).
+- Plus tard : pitons et relais avec la corde, verrou de genou, opposition dans un dièdre.
+
 ## Rendu
 - 3D en cel shading avec contours (comme le jeu bonsaï), grimpeur en formes simples.
 

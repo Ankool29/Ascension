@@ -11,8 +11,8 @@ Godot 4.5, GDScript, cible mobile (Galaxy S25 Ultra, portrait). Le joueur parle 
 - Mets à jour `docs/A_CORRIGER.md` quand un défaut connu est corrigé ou découvert.
 
 ## Plan du code
-- `scripts/wall.gd` (`Wall`) : paroi de 30 m (profondeur z selon x, y ; grimpeur côté z positif), profil par sections (`angle_at`), fissure, prises (qualité bonne/moyenne/friable, friables cachées jusqu'à `reveal`, MultiMesh, grille de recherche, surbrillance, prises qui cèdent).
-- `scripts/climber.gd` (`Climber`) : quatre membres pilotés au stick (position), saisie au relâché (`can_reach`, `_candidate`), corps placé automatiquement au centre des appuis ou au stick corps, jeté (`_jete`, `_bonus`), contraintes de longueur (`_constrain`), IK à deux os, répartition du poids et fatigue par membre (couleur), secouer, chute en pantin (points et liens).
+- `scripts/wall.gd` (`Wall`) : paroi de 30 m (profondeur z selon x, y ; grimpeur côté z positif), profil par sections (`angle_at`), fissure, vires (`LEDGES`), prises (qualité bonne/moyenne/friable/bac, friables cachées jusqu'à `reveal`, MultiMesh, grille de recherche, surbrillance, prises qui cèdent).
+- `scripts/climber.gd` (`Climber`) : quatre membres pilotés au stick (position), saisie au relâché (`can_reach`, `_candidate`, appuis spéciaux `_special` : sol, vire, coincement), corps placé automatiquement au centre des appuis ou au stick corps, jeté (`_jete`, `_bonus`), contraintes de longueur (`_constrain`), IK à deux os, répartition du poids et fatigue par membre (couleur), secouer, chute en pantin (points et liens).
 - `scripts/sticks.gd` (`Sticks`) : quatre sticks multitouche en bas de l'écran le stick corps au centre (`BODY`) et le bouton œil (`EYE`) ; ailleurs, caméra (un doigt) et zoom (deux doigts).
 - `scripts/main.gd` : décor, caméra à la troisième personne et caméra d'étude (`_study`), interface (altitude, messages, Recommencer).
 - `scripts/toon.gd` (`Toon`) : matériaux cel shading ; `shaders/toon.gdshader`, `shaders/outline.gdshader` (contour en coque inversée, épaisseur en mètres).

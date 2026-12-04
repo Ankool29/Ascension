@@ -10,6 +10,13 @@ signal summit
 signal hold_broken(pos: Vector3, n: Vector3)
 
 enum { LH, RH, LF, RF }
+## hold_id : index de prise, ou un appui spécial
+const GROUND := -1
+const NONE := -2
+const VIRE := -3
+const JAM := -4    # coincement dans la fissure
+const JAM_SET := 0.6    # temps pour bien caler un coincement (s)
+const JAM_UNDO := 0.4   # temps pour le défaire (s)
 const NAMES := ["Main gauche", "Main droite", "Pied gauche", "Pied droit"]
 const STICK_COL := [Color(0.35, 0.85, 1.0), Color(1.0, 0.85, 0.25), Color(1.0, 0.45, 0.85), Color(0.5, 1.0, 0.45)]
 const SIDE := [-1.0, 1.0, -1.0, 1.0]
@@ -35,7 +42,7 @@ const LINKS := [[0, 1], [1, 2], [1, 3], [1, 4], [3, 4], [2, 9], [2, 10], [9, 10]
 var wall: Wall
 var attached: Array[bool] = [false, false, false, false]
 var anchor: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
-var hold_id: Array[int] = [-2, -2, -2, -2]  # -1 : sol, -2 : rien
+var hold_id: Array[int] = [NONE, NONE, NONE, NONE]
 var end_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 var fatigue: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var load: Array[float] = [0.0, 0.0, 0.0, 0.0]
@@ -43,6 +50,8 @@ var controlled: Array[bool] = [false, false, false, false]
 var stick: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
 var shaking: Array[bool] = [false, false, false, false]
 var _bottom: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var _jam_t: Array[float] = [0.0, 0.0, 0.0, 0.0]   # depuis quand le coincement est placé
+var _unjam: Array[float] = [0.0, 0.0, 0.0, 0.0]   # temps restant pour défaire un coincement
 var B := Vector3(0, 1, 0.3)  # centre du corps
 var U := Vector3.UP          # axe du buste
 var falling := false
@@ -64,6 +73,7 @@ var _jete_grab := false
 var _limb_mat: Array[ShaderMaterial] = []
 var _limb: Array = []  # par membre : [haut, bas, articulation, extrémité]
 var _markers: Array[MeshInstance3D] = []
+var _spots: Array[MeshInstance3D] = []  # appui spécial visé (vire, coincement)
 var _torso: MeshInstance3D
 var _pack: MeshInstance3D
 var _head: MeshInstance3D
@@ -105,6 +115,8 @@ func stick_begin(i: int) -> void:
 	shaking[i] = false
 	_bottom[i] = 0.0
 	if attached[i]:
+		if hold_id[i] == JAM:
+			_unjam[i] = JAM_UNDO
 		_release(i)
 
 
@@ -235,13 +247,15 @@ func reset() -> void:
 		shaking[i] = false
 		stick[i] = Vector2.ZERO
 		_bottom[i] = 0.0
+		_jam_t[i] = 0.0
+		_unjam[i] = 0.0
 	_attach(LH, wall.nearest_hold(-0.3, 1.8))
 	_attach(RH, wall.nearest_hold(0.32, 1.9))
 	for i in [LF, RF]:
 		var x: float = SIDE[i] * 0.15
 		anchor[i] = Vector3(x, 0.03, wall.depth(x, 0.0) + 0.14)
 		attached[i] = true
-		hold_id[i] = -1
+		hold_id[i] = GROUND
 	B = Vector3(0.0, 1.05, wall.depth(0.0, 1.05) + BODY_GAP)
 	U = Vector3.UP
 	for i in 4:
@@ -261,7 +275,7 @@ func _attach(i: int, h: int) -> void:
 
 func _release(i: int) -> void:
 	attached[i] = false
-	hold_id[i] = -2
+	hold_id[i] = NONE
 
 
 func _try_grab(i: int) -> void:
@@ -270,14 +284,63 @@ func _try_grab(i: int) -> void:
 	var h := _candidate(i, root, n, _stick_target(i, root, n))
 	if h < 0:
 		h = _candidate(i, root, n, end_pos[i])
+	# viser la fissure ou une vire l'emporte sur les prises voisines
+	var sp := _special(i, root, n, _stick_target(i, root, n))
+	if sp.is_empty() and h < 0:
+		sp = _special(i, root, n, end_pos[i])
+	if not sp.is_empty() and sp[0] != GROUND:
+		h = -1
 	if h >= 0:
 		_attach(i, h)
-		if _jete > 0.0:
-			_jete_grab = true
-	elif i >= LF and end_pos[i].y < 0.25:
-		anchor[i] = Vector3(end_pos[i].x, 0.03, end_pos[i].z)
+	elif not sp.is_empty():
+		hold_id[i] = sp[0]
+		anchor[i] = sp[1]
 		attached[i] = true
-		hold_id[i] = -1
+		_jam_t[i] = 0.0
+	if attached[i] and _jete > 0.0:
+		_jete_grab = true
+
+
+## Appui sans prise autour de p : vire, coincement dans la fissure, sol (pieds). [type, ancrage] ou [].
+func _special(i: int, root: Vector3, n: Vector3, p: Vector3) -> Array:
+	var reach := length(i) * 1.02 + _bonus()
+	var k := wall.ledge_at(p)
+	if k >= 0:
+		var a := wall.ledge_anchor(k, p.x)
+		if a.distance_to(root) <= reach:
+			return [VIRE, a]
+	if Wall.in_crack(p.y) and absf(p.x - Wall.crack_x(p.y)) < 0.18:
+		var cx := Wall.crack_x(p.y)
+		var a := wall.surface(cx, p.y) + wall.normal(cx, p.y) * 0.03
+		if a.distance_to(root) <= reach + 0.08:  # la main glisse dans la fissure
+			return [JAM, a]
+	if i >= LF and p.y < 0.25:
+		return [GROUND, Vector3(p.x, 0.03, p.z)]
+	return []
+
+
+func _grip(i: int) -> float:
+	var h := hold_id[i]
+	if h >= 0:
+		return Wall.GRIP[wall.hold_q[h]]
+	if h == VIRE:
+		return 2.2 if i < 2 else 1.0
+	if h == JAM:  # mal calé au début, très solide une fois en place
+		return lerpf(0.5, 1.5, clampf(_jam_t[i] / JAM_SET, 0.0, 1.0))
+	return 1.0
+
+
+## Pieds posés sur le sol ou une vire, corps au-dessus : on se tient debout.
+func _standing() -> bool:
+	var nf := 0
+	var fy := 0.0
+	for i in [LF, RF]:
+		if attached[i]:
+			if hold_id[i] != GROUND and hold_id[i] != VIRE:
+				return false
+			nf += 1
+			fy += anchor[i].y
+	return nf > 0 and B.y > fy / nf + 0.6
 
 
 # --- Simulation ---
@@ -300,6 +363,10 @@ func _process(delta: float) -> void:
 		var root := _root(i, B, U, r)
 		if attached[i]:
 			end_pos[i] = anchor[i]
+			_jam_t[i] += delta
+			continue
+		if _unjam[i] > 0.0:  # on dégage encore la main ou le pied de la fissure
+			_unjam[i] -= delta
 			continue
 		var target: Vector3
 		var speed := 1.5
@@ -328,6 +395,8 @@ func _process(delta: float) -> void:
 	if attached[LH] and attached[RH] and anchor[LH].y > 29.3 and anchor[RH].y > 29.3:
 		won = true
 		wall.set_lit({})
+		for sp in _spots:
+			sp.visible = false
 		summit.emit()
 	_draw_pose()
 
@@ -365,12 +434,13 @@ func _update_loads(n: Vector3) -> void:
 			fs *= 0.7
 		if hands.is_empty():
 			fs = 1.0
-		var ground := true
 		for f in feet:
-			if hold_id[f] != -1:
-				ground = false
-		if ground and B.y < 1.4:
-			fs = maxf(fs, 0.9)
+			if hold_id[f] == JAM:  # un pied coincé porte beaucoup
+				fs = minf(0.92, fs + 0.12)
+		if hands.is_empty():
+			fs = 1.0
+		if _standing():
+			fs = maxf(fs, 0.95)
 	for h in hands:
 		load[h] = (1.0 - fs) / hands.size()
 	for f in feet:
@@ -389,7 +459,7 @@ func _update_fatigue(delta: float) -> void:
 			fatigue[i] = maxf(0.0, fatigue[i] - rec * delta)
 			continue
 		var h := hold_id[i]
-		var grip: float = 1.0 if h < 0 else Wall.GRIP[wall.hold_q[h]]
+		var grip := _grip(i)
 		var arm := i < 2
 		var d := (load[i] / grip - (0.12 if arm else 0.4)) * (0.2 if arm else 0.08)
 		if d < 0.0:
@@ -399,7 +469,7 @@ func _update_fatigue(delta: float) -> void:
 		d += maxf(0.0, stretch - 0.88) * (0.8 if arm else 0.4)
 		if body_active and arm:
 			d += 0.02 * body_stick.length()
-		if h == -1:  # au sol, on ne se fatigue pas
+		if not arm and (h == GROUND or h == VIRE):  # debout au sol ou sur une vire, les jambes ne se fatiguent pas
 			d = -0.025
 		fatigue[i] = clampf(fatigue[i] + d * delta, 0.0, 1.0)
 		if h >= 0 and wall.hold_q[h] == Wall.FRIABLE and load[i] > 0.06:
@@ -430,6 +500,8 @@ func _check_fall() -> bool:
 	var fall := total <= 1
 	if hands == 0 and wall.big_normal(B.y).y < 0.2:
 		fall = true
+	if _standing():
+		fall = false
 	if fall:
 		_start_fall()
 	return fall
@@ -496,6 +568,8 @@ func _constrain(r: Vector3, bonus: float) -> void:
 
 func _update_lit(n: Vector3) -> void:
 	var lit := {}
+	for sp in _spots:
+		sp.visible = false
 	var r := _right(U, n)
 	for i in 4:
 		if not controlled[i] or shaking[i]:
@@ -504,9 +578,15 @@ func _update_lit(n: Vector3) -> void:
 		for h in wall.holds_in(root, length(i) * 1.02 + _bonus()):
 			if can_reach(i, h, root, n):
 				lit[h] = maxi(lit.get(h, 0), 1)
-		var best := _candidate(i, root, n, _stick_target(i, root, n))
-		if best >= 0:
-			lit[best] = 2
+		var tg := _stick_target(i, root, n)
+		var sp := _special(i, root, n, tg)
+		if not sp.is_empty() and sp[0] != GROUND:
+			_spots[i].position = sp[1]
+			_spots[i].visible = true
+		else:
+			var best := _candidate(i, root, n, tg)
+			if best >= 0:
+				lit[best] = 2
 	wall.set_lit(lit)
 
 
@@ -544,6 +624,8 @@ func _start_fall() -> void:
 		shaking[i] = false
 		attached[i] = false
 	wall.set_lit({})
+	for sp in _spots:
+		sp.visible = false
 	var n := wall.normal(B.x, B.y)
 	var pose := _pose()
 	var ends: Array = pose[5]
@@ -644,6 +726,20 @@ func _build_body() -> void:
 		mk.visible = false
 		add_child(mk)
 		_markers.append(mk)
+		var spot := MeshInstance3D.new()
+		var ss := SphereMesh.new()
+		ss.radius = 0.06
+		ss.height = 0.12
+		spot.mesh = ss
+		var sm2 := StandardMaterial3D.new()
+		sm2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm2.albedo_color = Color(1.0, 0.9, 0.3, 0.8)
+		sm2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm2.no_depth_test = true
+		spot.material_override = sm2
+		spot.visible = false
+		add_child(spot)
+		_spots.append(spot)
 
 
 func _part(mesh: Mesh, m: Material) -> MeshInstance3D:

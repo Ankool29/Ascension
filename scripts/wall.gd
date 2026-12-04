@@ -9,10 +9,12 @@ const X_MAX := 8.0
 const STEP := 0.2  # maille de la surface
 const CELL := 0.5  # grille de recherche des prises
 
-enum { BONNE, MOYENNE, FRIABLE }
-const GRIP := [1.0, 0.72, 0.85]  # une prise moyenne fatigue comme si elle portait 1/0,72 du poids
+enum { BONNE, MOYENNE, FRIABLE, BAC }
+const GRIP := [1.0, 0.72, 0.85, 2.2]  # une prise moyenne fatigue comme si elle portait 1/0,72 du poids ; un bac repose
 ## Couleurs : bonne (claire), moyenne et friable non repérée (grises), friable repérée à l'œil (brun-rouge).
-const Q_COLOR := [Color(0.96, 0.9, 0.74), Color(0.58, 0.58, 0.56), Color(0.72, 0.38, 0.26)]
+const Q_COLOR := [Color(0.96, 0.9, 0.74), Color(0.58, 0.58, 0.56), Color(0.72, 0.38, 0.26), Color(1.0, 0.84, 0.5)]
+## Vires : petites terrasses où l'on se tient debout (x du centre, hauteur du dessus, largeur).
+const LEDGES := [Vector3(0.2, 11.7, 3.0), Vector3(-0.3, 21.8, 2.6)]
 
 const PROF_Y0 := -3.0
 const PROF_STEP := 0.1
@@ -34,6 +36,7 @@ var _grid := {}
 var _prof := PackedFloat32Array()
 var _mm := MultiMesh.new()
 var _lit := {}
+var ledge_front := PackedFloat32Array()  # z du bord avant de chaque vire
 
 
 func _ready() -> void:
@@ -169,6 +172,35 @@ func _build_mesh() -> void:
 	top.position = Vector3(0.0, TOP - 1.0, _profile(TOP) - 10.25)
 	top.material_override = Toon.mat(Color(0.5, 0.52, 0.4))
 	add_child(top)
+	for l: Vector3 in LEDGES:  # vires
+		var front := -99.0
+		var x := l.x - l.z * 0.5
+		while x <= l.x + l.z * 0.5:
+			front = maxf(front, depth(x, l.y))
+			x += 0.1
+		front += 0.35
+		ledge_front.append(front)
+		var v := MeshInstance3D.new()
+		var vb := BoxMesh.new()
+		vb.size = Vector3(l.z, 0.3, 1.2)
+		v.mesh = vb
+		v.position = Vector3(l.x, l.y - 0.15, front - 0.6)
+		v.material_override = Toon.mat(Color(0.6, 0.58, 0.52), 0.012)
+		add_child(v)
+
+
+## Vire sous le point p (ou -1).
+func ledge_at(p: Vector3) -> int:
+	for k in LEDGES.size():
+		var l: Vector3 = LEDGES[k]
+		if absf(p.x - l.x) < l.z * 0.5 - 0.1 and absf(p.y - l.y) < 0.25:
+			return k
+	return -1
+
+
+func ledge_anchor(k: int, x: float) -> Vector3:
+	var l: Vector3 = LEDGES[k]
+	return Vector3(clampf(x, l.x - l.z * 0.5 + 0.1, l.x + l.z * 0.5 - 0.1), l.y + 0.03, ledge_front[k] - 0.12)
 
 
 # --- Prises ---
@@ -205,6 +237,12 @@ func _gen_holds() -> void:
 		_add_hold(p.x, p.y, BONNE, 1.15, rng)
 	for k in 7:
 		_add_hold(-1.35 + k * 0.45, 29.65, BONNE, 1.25, rng)
+	# bacs placés : un repos par section dure
+	var bacs: Array[Vector2] = [Vector2(-0.5, 8.6), Vector2(0.4, 15.2), Vector2(-0.2, 18.7), Vector2(0.45, 20.3),
+			Vector2(0.95, 25.0)]
+	for p in bacs:
+		_add_hold(p.x, p.y, BAC, 1.7, rng)
+	fixed.append_array(bacs)
 	var c := 0.38
 	var y := 0.35
 	while y < 29.3:
@@ -219,15 +257,20 @@ func _gen_holds() -> void:
 				hx = crack_x(hy) + (0.2 if hx > crack_x(hy) else -0.2)  # lèvres de la fissure
 				p = 0.9
 			var near := false
+			for l: Vector3 in LEDGES:  # pas de prise dans une vire
+				if absf(hx - l.x) < l.z * 0.5 + 0.15 and hy > l.y - 0.4 and hy < l.y + 0.15:
+					near = true
 			for f in fixed:
 				if f.distance_to(Vector2(hx, hy)) < 0.3:
 					near = true
 			if not near and rng.randf() < p:
 				var r := rng.randf()
 				var q := BONNE if r < 0.52 else (MOYENNE if r < 0.9 else FRIABLE)
+				if rng.randf() < 0.03:
+					q = BAC
 				if hy > 17.0 and hy < 22.0 and q == MOYENNE and rng.randf() < 0.5:
 					q = BONNE  # le dévers a des prises plus franches
-				_add_hold(hx, hy, q, rng.randf_range(0.75, 1.3), rng)
+				_add_hold(hx, hy, q, rng.randf_range(0.75, 1.3) * (1.6 if q == BAC else 1.0), rng)
 			x += c
 		y += c
 
