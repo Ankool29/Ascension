@@ -546,7 +546,8 @@ static func _zone(i: int, o: Vector2, tw := 0.0) -> Vector2:
 	var prof := absf(sin(tw))  # de profil, on peut croiser bras et jambes
 	if i >= LF:
 		y = minf(y, LEG_TOP)
-		x = clampf(x, LEG_IN - 0.23 * prof, 0.3 + 0.55 * maxf(0.0, -y))  # écart ~45° jambe tendue, moins pied haut
+		# écart d'un grimpeur souple (hanche fléchie et ouverte) : jambe presque à l'horizontale, moins quand le pied monte
+		x = clampf(x, LEG_IN - 0.23 * prof, 0.45 + 0.6 * maxf(0.0, -y))
 	else:
 		y = maxf(y, ARM_LOW)
 		x = maxf(x, ARM_IN - 0.35 * clampf(y / 0.4, 0.0, 1.0) - 0.25 * prof)
