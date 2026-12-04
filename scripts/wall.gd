@@ -13,7 +13,7 @@ const STRATA := 1.5   # épaisseur des strates (m)
 const CELL := 0.5  # grille de recherche des prises
 
 enum { BONNE, MOYENNE, FRIABLE, BAC }
-const GRIP := [1.0, 0.72, 0.85, 2.2]  # une prise moyenne fatigue comme si elle portait 1/0,72 du poids ; un bac repose
+const GRIP := [1.0, 0.8, 0.85, 2.2]  # une prise moyenne fatigue comme si elle portait 1/0,8 du poids ; un bac repose
 ## Teinte légère par qualité, appliquée à la couleur de la roche : bonne et bac un peu plus clairs, moyenne plus sombre ;
 ## une friable ressemble à une bonne prise tant qu'on ne l'a pas repérée.
 const Q_TINT := [1.16, 0.88, 1.16, 1.2]

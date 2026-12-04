@@ -165,7 +165,10 @@ func _say(t: String) -> void:
 	_msg_t = 2.2
 
 
-func _on_fell(h: float) -> void:
+func _on_fell(h: float, caught: bool) -> void:
+	if caught:
+		_say("Chute !")
+		return
 	_say("Chute de %d m !" % roundi(h))
 	_reset_in = 3.0
 

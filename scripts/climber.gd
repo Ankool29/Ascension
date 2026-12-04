@@ -2,9 +2,9 @@ class_name Climber
 extends Node3D
 ## Grimpeur : quatre membres pilotés au stick (position, pas vitesse), corps placé automatiquement
 ## au centre des appuis ou au stick corps (avec jeté), fatigue par membre lue à la couleur,
-## chute en pantin (points et liens).
+## chute en pantin (points et liens), pitons, corde et relais.
 
-signal fell(height: float)
+signal fell(height: float, caught: bool)  # caught : la corde retient le grimpeur
 signal note(text: String)
 signal summit
 signal hold_broken(pos: Vector3, n: Vector3)
@@ -32,6 +32,10 @@ const JETE_BONUS := 0.25 # portée gagnée au sommet de l'élan (m)
 const BODY_GAP := 0.3    # distance du bassin à la paroi
 const ANKLE := Vector2(0.13, 0.07)  # cheville par rapport à la pointe du pied (hors paroi, en haut)
 const SHAKE_DELAY := 0.4 # stick maintenu à fond vers le bas : secouer
+const PLACE_TIME := 1.5  # temps pour planter un piton (s)
+const SLING := 0.55      # longueur de la longe quand on se vache (m)
+const STRETCH := 0.4     # allongement de la corde qui amortit la chute (m)
+const CLIP_RANGE := 1.2  # distance au piton pour pouvoir se vacher (m)
 const COL_ARM := Color(0.22, 0.45, 0.6)
 const COL_LEG := Color(0.36, 0.3, 0.24)
 const COL_TIRED := Color(1.0, 0.55, 0.08)
@@ -68,6 +72,18 @@ var _jete := 0.0      # temps restant de l'élan
 var _jete_dir := Vector3.ZERO
 var _jete_base := Vector3.ZERO
 var _jete_grab := false
+# pitons, corde, relais
+var rope: Rope
+var hanging := false   # suspendu à la corde (après une chute retenue, ou vaché)
+var clipped := false   # vaché au relais
+var _hang_p := Vector3.ZERO  # piton qui retient
+var _hang_r := 0.0           # longueur de corde entre ce piton et le baudrier
+var _caught := false   # chute en cours, retenue par un piton
+var _fall_t := 0.0
+var _place_t := 0.0    # temps restant pour planter le piton en cours
+var _place_limb := -1
+var _place_spot := Vector3.ZERO
+var _place_n := Vector3.BACK
 
 # rendu
 var _limb_mat: Array[ShaderMaterial] = []
@@ -86,6 +102,8 @@ var _rest: Array[float] = []
 
 func _ready() -> void:
 	_build_body()
+	rope = Rope.new()
+	add_child(rope)
 
 
 static func length(i: int) -> float:
@@ -109,7 +127,7 @@ func focus_point() -> Vector3:
 # --- Commandes ---
 
 func stick_begin(i: int) -> void:
-	if falling or won:
+	if falling or won or i == _place_limb:
 		return
 	controlled[i] = true
 	shaking[i] = false
@@ -152,6 +170,93 @@ func body_end() -> void:
 	if _edge_t >= 0.0 and _t - _edge_t < 0.35 and body_stick.length() > 0.8:
 		_start_jete(body_stick)
 	body_stick = Vector2.ZERO
+
+
+func harness() -> Vector3:
+	return B - U * 0.22
+
+
+## Ce que fait le bouton piton maintenant : "planter", "vacher", "decrocher", "occupe" ou "".
+func piton_mode() -> String:
+	if falling or won:
+		return ""
+	if _place_t > 0.0:
+		return "occupe"
+	if clipped:
+		return "decrocher"
+	var k := rope.nearest(harness())
+	if k >= 0 and rope.pitons[k].distance_to(harness()) < CLIP_RANGE:
+		return "vacher"
+	return "planter"
+
+
+func piton_action() -> void:
+	match piton_mode():
+		"decrocher":
+			clipped = false
+			_hang_r = _hang_p.distance_to(harness()) + 0.1
+			note.emit("Décroché du relais")
+		"vacher":
+			_hang_p = rope.pitons[rope.nearest(harness())]
+			_hang_r = SLING
+			clipped = true
+			hanging = true
+			note.emit("Vaché au relais : repos")
+		"planter":
+			_start_place()
+
+
+func _start_place() -> void:
+	if rope.left() <= 0:
+		note.emit("Plus de pitons")
+		return
+	var n_att := attached.count(true)
+	if n_att < 3:
+		note.emit("Il faut trois appuis pour planter")
+		return
+	var hand := -1  # la main accrochée la moins fatiguée lâche pour planter
+	for i in [LH, RH]:
+		if attached[i] and (hand < 0 or fatigue[i] < fatigue[hand]):
+			hand = i
+	if hand < 0:
+		note.emit("Il faut une main pour planter")
+		return
+	var spot := _piton_spot(hand)
+	if spot.is_empty():
+		note.emit("Pas de fissure ici")
+		return
+	_release(hand)
+	controlled[hand] = false
+	_place_limb = hand
+	_place_t = PLACE_TIME
+	_place_spot = spot[0]
+	_place_n = spot[1]
+
+
+## Endroit où planter près de l'épaule : la fissure, sinon juste sous un rebord de strate. [position, normale] ou [].
+func _piton_spot(i: int) -> Array:
+	var n := wall.normal(B.x, B.y)
+	var root := _root(i, B, U, _right(U, n))
+	var y := root.y - 0.3
+	while y < root.y + 0.55:
+		if Wall.in_crack(y):
+			var cx := Wall.crack_x(y)
+			var p := wall.surface(cx, y)
+			if p.distance_to(root) < 0.6:
+				return [p, wall.normal(cx, y)]
+		y += 0.1
+	var best: Array = []
+	var bd := 0.8  # portée du bras avec le marteau
+	for dx in [0.0, 0.2, -0.2, 0.4, -0.4]:
+		var x: float = root.x + dx * SIDE[i]
+		for k in [-1.0, 0.0, 1.0]:  # rebords de strates au-dessus et au-dessous de l'épaule
+			var ly := Wall.lip_y(x, root.y + k * Wall.STRATA) - 0.06
+			var p := wall.surface(x, ly)
+			var dd := p.distance_to(root)
+			if dd < bd:
+				bd = dd
+				best = [p, wall.normal(x, ly)]
+	return best
 
 
 func _plane(n: Vector3) -> Array[Vector3]:
@@ -238,6 +343,13 @@ func reset() -> void:
 	falling = false
 	won = false
 	_t = 0.0
+	hanging = false
+	clipped = false
+	_caught = false
+	_place_t = 0.0
+	_place_limb = -1
+	rope.clear()
+	rope.start = Vector3(0.0, 0.05, wall.depth(0.0, 0.0) + 1.2)
 	_jete = 0.0
 	body_active = false
 	body_stick = Vector2.ZERO
@@ -359,10 +471,21 @@ func _process(delta: float) -> void:
 		_jete -= delta
 		if _jete <= 0.0:
 			_end_jete()
+	if hanging and not clipped and attached.count(true) >= 2:
+		hanging = false  # on a repris la paroi : on grimpe à nouveau
 	var n := wall.normal(B.x, B.y)
 	var r := _right(U, n)
+	if _place_t > 0.0:
+		_place_t -= delta
+		if _place_t <= 0.0:
+			rope.add(_place_spot, _place_n)
+			note.emit("Piton planté (%d restants)" % rope.left())
+			_place_limb = -1
 	for i in 4:
 		var root := _root(i, B, U, r)
+		if i == _place_limb:  # coups de marteau
+			end_pos[i] = _place_spot + _place_n * 0.06 + U * (0.06 * absf(sin(_t * 12.0)))
+			continue
 		if attached[i]:
 			end_pos[i] = anchor[i]
 			_jam_t[i] += delta
@@ -401,6 +524,7 @@ func _process(delta: float) -> void:
 			sp.visible = false
 		summit.emit()
 	_draw_pose()
+	rope.update(harness())
 
 
 func _stick_target(i: int, root: Vector3, n: Vector3) -> Vector3:
@@ -429,6 +553,8 @@ func _update_loads(n: Vector3) -> void:
 				hands.append(i)
 			else:
 				feet.append(i)
+	if hanging:  # la corde porte le grimpeur
+		return
 	var fs := 0.0  # part du poids portée par les pieds
 	if not feet.is_empty():
 		fs = clampf(0.62 + n.y * 1.6, 0.12, 0.92)  # dalle : les pieds portent ; dévers : les bras
@@ -457,15 +583,15 @@ func _update_fatigue(delta: float) -> void:
 			n_att += 1
 	for i in 4:
 		if not attached[i]:
-			var rec := 0.16 if shaking[i] and n_att == 3 else 0.03
+			var rec := 0.16 if shaking[i] and n_att == 3 else (0.12 if hanging else 0.03)
 			fatigue[i] = maxf(0.0, fatigue[i] - rec * delta)
 			continue
 		var h := hold_id[i]
 		var grip := _grip(i)
 		var arm := i < 2
-		var d := (load[i] / grip - (0.12 if arm else 0.4)) * (0.2 if arm else 0.08)
+		var d := (load[i] / grip - (0.18 if arm else 0.4)) * (0.2 if arm else 0.08)
 		if d < 0.0:
-			d = -0.025
+			d = -0.12 if hanging else -0.025
 		# membre tendu à bloc, ou corps tenu au stick loin de sa position : effort en plus
 		var stretch := anchor[i].distance_to(_root(i, B, U, r)) / length(i)
 		d += maxf(0.0, stretch - 0.88) * (0.8 if arm else 0.4)
@@ -490,7 +616,7 @@ func _update_fatigue(delta: float) -> void:
 
 ## Chute : trois membres libres, ou plus aucune main hors d'une dalle. Près du sol, on se tient debout.
 func _check_fall() -> bool:
-	if B.y < 1.4:
+	if B.y < 1.4 or hanging:
 		return false
 	var hands := 0
 	var total := 0
@@ -540,6 +666,10 @@ func _solve_body(delta: float) -> void:
 		var pl := _plane(wall.normal(_body_base.x, _body_base.y))
 		var t := _body_base + (pl[1] * body_stick.x + pl[0] * body_stick.y) * BODY_RANGE
 		B = B.move_toward(t, 1.2 * delta)
+	elif hanging and nh + nf == 0:  # pendu à la corde sous le piton, contre la paroi
+		var hp := _hang_p + Vector3.DOWN * _hang_r * 0.95
+		hp.z = maxf(hp.z, wall.depth(hp.x, hp.y) + BODY_GAP)
+		B = B.move_toward(hp + U * 0.22, 1.5 * delta)
 	elif not controlled.has(true):  # le corps reste en place pendant qu'on vise une prise
 		B = B.move_toward(want, 0.9 * delta)
 	var wu := Vector3.UP * 1.5
@@ -552,6 +682,13 @@ func _solve_body(delta: float) -> void:
 	var b := _bonus()
 	for it in 8:
 		_constrain(r, b)
+	if hanging:  # la corde (ou la longe) ne laisse pas s'éloigner du piton
+		var d := harness() - _hang_p
+		if d.length() > _hang_r:
+			B -= d.normalized() * (d.length() - _hang_r)
+		var s := wall.depth(B.x, B.y) + 0.22
+		if B.z < s:
+			B.z = s
 
 
 ## Ramène le corps à portée des membres accrochés (les mains en dernier : elles l'emportent).
@@ -621,6 +758,14 @@ func _start_fall() -> void:
 	falling = true
 	_jete = 0.0
 	body_active = false
+	_fall_t = 0.0
+	_caught = not rope.pitons.is_empty()
+	if _caught:  # le dernier piton retient : chute de deux fois la hauteur au-dessus, plus l'allongement de la corde
+		_hang_p = rope.pitons[rope.pitons.size() - 1]
+		_hang_r = _hang_p.distance_to(harness()) + STRETCH
+	if _place_limb >= 0:
+		_place_t = 0.0
+		_place_limb = -1
 	for i in 4:
 		controlled[i] = false
 		shaking[i] = false
@@ -642,10 +787,14 @@ func _start_fall() -> void:
 	_rest.clear()
 	for l in LINKS:
 		_rest.append(_p[l[0]].distance_to(_p[l[1]]))
-	fell.emit(B.y)
+	fell.emit(B.y, _caught)
 
 
 func _ragdoll(delta: float) -> void:
+	_fall_t += delta
+	if _caught and _fall_t > 2.2:
+		_end_catch()
+		return
 	var dt := minf(delta, 1.0 / 30.0)
 	var g := Vector3(0, -9.8, 0) * dt * dt
 	for k in _p.size():
@@ -673,11 +822,30 @@ func _ragdoll(delta: float) -> void:
 				if q.z < s:
 					q.z = s
 			_p[k] = q
+		if _caught:  # la corde retient le bassin
+			var d := _p[2] - _hang_p
+			if d.length() > _hang_r:
+				_p[2] -= d.normalized() * (d.length() - _hang_r)
 	var chest := _p[1]
 	var pelvis := _p[2]
 	var r := (_p[4] - _p[3]).normalized()
 	_render(chest, pelvis, _p[0], r, [_p[3], _p[4], _p[9], _p[10]], [_p[5], _p[6], _p[11], _p[12]],
 			[_p[7], _p[8], _p[13], _p[14]])
+	rope.update(_p[2])
+
+
+## Fin d'une chute retenue : on pend au bout de la corde et on reprend la main.
+func _end_catch() -> void:
+	falling = false
+	_caught = false
+	hanging = true
+	clipped = false
+	U = Vector3.UP
+	B = _p[2] + U * 0.22
+	var ends := [_p[7], _p[8], _p[13], _p[14]]
+	for i in 4:
+		end_pos[i] = ends[i]
+	note.emit("Rattrapé par le piton !")
 
 
 # --- Rendu ---

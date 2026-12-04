@@ -11,12 +11,14 @@ signal study_pan(rel: Vector2)  # glisser sur l'œil : haut/bas suit la voie, ga
 const LABELS := ["MG", "MD", "PG", "PD", "CORPS"]
 const BODY := 4
 const EYE := 5
+const PITON := 6
 const BODY_COL := Color(0.95, 0.95, 0.95)
 
 var climber: Climber
 var _touch := {}  # index du doigt -> stick (0..4) ou -1 (caméra)
 var _cam := {}    # index du doigt -> position (doigts caméra)
-var _val: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]  # repère écran
+var _val: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO,
+		Vector2.ZERO]  # repère écran
 
 
 func _ready() -> void:
@@ -29,13 +31,15 @@ func center(i: int) -> Vector2:
 	if i == BODY:
 		return Vector2(s.x * 0.5, s.y * 0.8275)
 	if i == EYE:
-		return Vector2(s.x * 0.5, s.y * 0.955)
+		return Vector2(s.x * 0.42, s.y * 0.955)
+	if i == PITON:
+		return Vector2(s.x * 0.58, s.y * 0.955)
 	return Vector2(s.x * (0.22 if i % 2 == 0 else 0.78), s.y * (0.755 if i < 2 else 0.9))
 
 
 func radius(i := 0) -> float:
 	var s := get_viewport_rect().size
-	var k := 0.62 if i == BODY else (0.42 if i == EYE else 1.0)
+	var k := 0.62 if i == BODY else (0.42 if i >= EYE else 1.0)
 	return minf(s.x * 0.15, s.y * 0.066) * k
 
 
@@ -46,7 +50,7 @@ func top_of_sticks() -> float:
 func _pick(pos: Vector2) -> int:
 	var best := -1
 	var bd := 1.4
-	for i in 6:
+	for i in 7:
 		if _touch.values().has(i):
 			continue
 		var d := pos.distance_to(center(i)) / radius(i)
@@ -74,6 +78,8 @@ func _input(e: InputEvent) -> void:
 			_touch[e.index] = s
 			if s == EYE:
 				study.emit(true)
+			elif s == PITON:
+				climber.piton_action()
 			elif s == BODY:
 				climber.body_begin()
 				_apply(s, e.position)
@@ -98,6 +104,8 @@ func _input(e: InputEvent) -> void:
 		var s: int = _touch[e.index]
 		if s == EYE:
 			study_pan.emit(e.relative)
+		elif s == PITON:
+			pass
 		elif s >= 0:
 			_apply(s, e.position)
 		elif _cam.size() >= 2:
@@ -163,3 +171,25 @@ func _draw() -> void:
 		eye.append(ec + Vector2(cos(a) * er * 0.68, sin(a) * er * 0.38))
 	draw_polyline(eye, BODY_COL, 2.5, true)
 	draw_circle(ec, er * 0.2, BODY_COL)
+	# bouton piton : planter (marteau + pitons restants), se vacher, se décrocher
+	var pc := center(PITON)
+	var pr := radius(PITON)
+	var mode := climber.piton_mode() if climber else ""
+	var ok := mode == "vacher" or mode == "decrocher"
+	draw_circle(pc, pr, Color(0.3, 0.8, 0.4, 0.45) if ok else Color(0, 0, 0, 0.35))
+	draw_arc(pc, pr, 0.0, TAU, 32, BODY_COL, 2.5, true)
+	var fs := int(pr * 0.42)
+	match mode:
+		"planter", "occupe", "":
+			draw_line(pc + Vector2(-pr * 0.35, pr * 0.45), pc + Vector2(pr * 0.15, -pr * 0.1), BODY_COL, 3.0)
+			draw_colored_polygon(PackedVector2Array([pc + Vector2(-0.05, -0.45) * pr, pc + Vector2(0.45, 0.05) * pr,
+					pc + Vector2(0.3, 0.2) * pr, pc + Vector2(-0.2, -0.3) * pr]), BODY_COL)
+			draw_string(font, pc + Vector2(pr * 0.05, pr * 0.62), str(climber.rope.left()) if climber else "",
+					HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BODY_COL)
+			if mode == "occupe":
+				draw_arc(pc, pr * 1.12, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - climber._place_t / Climber.PLACE_TIME),
+						24, Color(1, 0.85, 0.3), 4.0)
+		"vacher":
+			draw_string(font, pc + Vector2(-pr * 0.8, pr * 0.15), "RELAIS", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BODY_COL)
+		"decrocher":
+			draw_string(font, pc + Vector2(-pr * 0.75, pr * 0.15), "PARTIR", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BODY_COL)

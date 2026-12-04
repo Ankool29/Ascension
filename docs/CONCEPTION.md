@@ -27,7 +27,8 @@ Jeu d'escalade-survie en 3D inspiré de Cairn (The Game Bakers), pensé pour le 
 
 ## Repos
 - Vires (debout, mains libres), bacs (prises dorées très franches), coincements dans la fissure (lents mais solides).
-- Plus tard : pitons et relais avec la corde, verrou de genou, opposition dans un dièdre.
+- Pitons (6), corde du sol au baudrier, chute retenue par le dernier piton, relais où l'on se vache.
+- Plus tard : verrou de genou, opposition dans un dièdre, récupérer ses pitons.
 
 ## Rendu
 - Roche naturelle : strates, prises en relief (bac, rebord, trou, réglette, pincée, écaille), magnésie sur les prises
