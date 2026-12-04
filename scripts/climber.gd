@@ -15,6 +15,7 @@ const GROUND := -1
 const NONE := -2
 const VIRE := -3
 const JAM := -4    # coincement dans la fissure
+const ADH := -5    # pied en adhérence sur la dalle lisse
 const JAM_SET := 0.6    # temps pour bien caler un coincement (s)
 const JAM_UNDO := 0.4   # temps pour le défaire (s)
 const NAMES := ["Main gauche", "Main droite", "Pied gauche", "Pied droit"]
@@ -418,7 +419,7 @@ func _try_grab(i: int) -> void:
 	var sp := _special(i, root, n, _stick_target(i, root, n))
 	if sp.is_empty() and h < 0:
 		sp = _special(i, root, n, end_pos[i])
-	if not sp.is_empty() and sp[0] != GROUND:
+	if not sp.is_empty() and (sp[0] == VIRE or sp[0] == JAM):
 		h = -1
 	if h >= 0:
 		_attach(i, h)
@@ -446,6 +447,10 @@ func _special(i: int, root: Vector3, n: Vector3, p: Vector3) -> Array:
 			return [JAM, a]
 	if i >= LF and p.y < 0.25:
 		return [GROUND, Vector3(p.x, 0.03, p.z)]
+	if i >= LF and wall.big_normal(p.y).y > 0.25:  # dalle : le pied tient à plat sur la roche lisse
+		var a := wall.surface(p.x, p.y) + wall.normal(p.x, p.y) * 0.02
+		if a.distance_to(root) <= lim:
+			return [ADH, a]
 	return []
 
 
@@ -455,6 +460,8 @@ func _grip(i: int) -> float:
 		return Wall.GRIP[wall.hold_q[h]]
 	if h == VIRE:
 		return 2.2 if i < 2 else 1.0
+	if h == ADH:
+		return 0.7
 	if h == JAM:  # mal calé au début, très solide une fois en place
 		return lerpf(0.5, 1.5, clampf(_jam_t[i] / JAM_SET, 0.0, 1.0))
 	return 1.0
@@ -827,13 +834,12 @@ func _update_lit(n: Vector3) -> void:
 				lit[h] = maxi(lit.get(h, 0), 1)
 		var tg := _stick_target(i, root, n)
 		var sp := _special(i, root, n, tg)
-		if not sp.is_empty() and sp[0] != GROUND:
+		var best := _candidate(i, root, n, tg)
+		if not sp.is_empty() and (sp[0] == VIRE or sp[0] == JAM or (sp[0] == ADH and best < 0)):
 			_spots[i].position = sp[1]
 			_spots[i].visible = true
-		else:
-			var best := _candidate(i, root, n, tg)
-			if best >= 0:
-				lit[best] = 2
+		elif best >= 0:
+			lit[best] = 2
 	wall.set_lit(lit)
 
 
