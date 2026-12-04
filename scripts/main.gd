@@ -15,8 +15,10 @@ var _msg_t := 0.0
 var _reset_in := -1.0
 var _best := 0.0
 var _time := 0.0
+const STUDY_RANGE := 4.0  # distance maximale aux yeux pour repérer une prise friable (m)
 var studying := false   # bouton œil tenu : on étudie la voie
 var _study_off := 0.0   # hauteur regardée au-dessus du grimpeur (m)
+var _study_yaw := 0.0  # rotation autour de la paroi pendant l'étude (rad)
 var _study_k := 0.0     # 0 : caméra normale, 1 : caméra d'étude
 var _seen := {}         # prise friable -> secondes passées sous le regard
 var _chunks: Array = []  # [MeshInstance3D, vitesse, durée restante]
@@ -127,9 +129,11 @@ func _ui() -> void:
 	sticks.study.connect(func(on: bool) -> void:
 		studying = on
 		_study_off = 0.0
+		_study_yaw = 0.0
 		_seen.clear())
-	sticks.study_pan.connect(func(dy: float) -> void:
-		_study_off = clampf(_study_off - dy * 0.025, -6.0, 12.0))
+	sticks.study_pan.connect(func(rel: Vector2) -> void:
+		_study_off = clampf(_study_off - rel.y * 0.025, -6.0, 12.0)
+		_study_yaw = clampf(_study_yaw - rel.x * 0.008, -1.35, 1.35))
 	_alt = Label.new()
 	_alt.position = Vector2(24, 40)
 	_alt.add_theme_font_size_override("font_size", 30)
@@ -217,7 +221,7 @@ func _update_camera(delta: float) -> void:
 		var sy := clampf(climber.B.y + 4.0 + _study_off, 2.0, Wall.TOP - 1.0)
 		target = target.lerp(wall.surface(climber.B.x, sy), k)
 		d = lerpf(dist, 9.0, k)
-		y = lerp_angle(yaw, 0.12, k)
+		y = lerp_angle(yaw, 0.12 + _study_yaw, k)  # de profil, on voit le dévers
 		p = lerpf(pitch, -0.05, k)
 	_focus = _focus.lerp(target, minf(1.0, 4.0 * delta))
 	var dir := Vector3(sin(y) * cos(p), sin(p), cos(y) * cos(p))
@@ -233,13 +237,15 @@ func _update_camera(delta: float) -> void:
 		_study(delta)
 
 
-## Les prises friables regardées un moment depuis la caméra d'étude sont repérées.
+## Les prises friables regardées un moment depuis la caméra d'étude sont repérées,
+## seulement si elles sont assez près des yeux du grimpeur pour juger la roche.
 func _study(delta: float) -> void:
+	var eyes := climber.B + climber.U * 0.47
 	var found := 0
 	for h in wall.holds_in(_focus, 3.5):  # là où le regard se porte
 		if wall.hold_q[h] != Wall.FRIABLE or wall.hold_known[h]:
 			continue
-		if not cam.is_position_in_frustum(wall.hold_pos[h]):
+		if wall.hold_pos[h].distance_to(eyes) > STUDY_RANGE or not cam.is_position_in_frustum(wall.hold_pos[h]):
 			continue
 		_seen[h] = _seen.get(h, 0.0) + delta
 		if _seen[h] > 0.8:

@@ -6,7 +6,7 @@ extends Control
 signal camera_drag(rel: Vector2)
 signal camera_pinch(factor: float)
 signal study(on: bool)          # bouton œil : étudier la voie
-signal study_pan(dy: float)     # glisser le doigt sur l'œil : suivre la voie
+signal study_pan(rel: Vector2)  # glisser sur l'œil : haut/bas suit la voie, gauche/droite tourne autour
 
 const LABELS := ["MG", "MD", "PG", "PD", "CORPS"]
 const BODY := 4
@@ -97,7 +97,7 @@ func _input(e: InputEvent) -> void:
 	elif e is InputEventScreenDrag and _touch.has(e.index):
 		var s: int = _touch[e.index]
 		if s == EYE:
-			study_pan.emit(e.relative.y)
+			study_pan.emit(e.relative)
 		elif s >= 0:
 			_apply(s, e.position)
 		elif _cam.size() >= 2:
