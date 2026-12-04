@@ -29,4 +29,6 @@ Jeu d'escalade-survie en 3D inspiré de Cairn (The Game Bakers), pensé pour le 
 - 3D en cel shading avec contours (comme le jeu bonsaï), grimpeur en formes simples.
 
 ## Plus tard
+- Réserve générale d'endurance : elle baisse lentement à chaque effort et à chaque récupération ; chaque membre ne
+  récupère que jusqu'à ce niveau. Elle se recharge par un vrai repos (vire, relais) puis en mangeant et en buvant.
 - Survie : nourriture, eau, froid, pitons et magnésie limités (étape 2).
