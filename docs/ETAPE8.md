@@ -10,3 +10,11 @@
 - Endurance : bras plié en charge = coûteux (blocage), bras tendu = économique ; plus de pénalité pour membre tendu.
 - Croisés : de profil, une main passe de l'autre côté à hauteur d'épaule (+25 cm), un pied passe derrière
   l'autre jambe (+23 cm).
+
+## Complément (validé)
+- Proportions d'un grimpeur de 1,75 m : bras de 64 cm de l'épaule à la prise (au lieu de 59).
+- L'omoplate se lève quand le bras passe au-dessus de la tête (+7 cm à l'épaule).
+- Pointe des pieds quand une main va chercher (+8 cm) ; les longueurs de jambe se mesurent jusqu'à la cheville.
+- Membres tendus jusqu'au bout de leur longueur. Portée debout depuis le sol : 1,93 m → 2,22 m.
+- Bassin : collé à 12 cm quand une main va chercher ; stick corps vers le haut = monter et coller, vers le bas =
+  descendre et écarter (jusqu'à +25 cm).

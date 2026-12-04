@@ -20,11 +20,14 @@ const JAM_UNDO := 0.4   # temps pour le défaire (s)
 const NAMES := ["Main gauche", "Main droite", "Pied gauche", "Pied droit"]
 const STICK_COL := [Color(0.35, 0.85, 1.0), Color(1.0, 0.85, 0.25), Color(1.0, 0.45, 0.85), Color(0.5, 1.0, 0.45)]
 const SIDE := [-1.0, 1.0, -1.0, 1.0]
-const L1 := [0.30, 0.30, 0.44, 0.44]  # bras, cuisse
-const L2 := [0.29, 0.29, 0.43, 0.43]  # avant-bras, jambe
+## Proportions d'un grimpeur de 1,75 m (envergure ≈ taille) : bras 64 cm de l'épaule à la prise, jambe 87 cm.
+const L1 := [0.31, 0.31, 0.44, 0.44]  # bras, cuisse
+const L2 := [0.33, 0.33, 0.43, 0.43]  # avant-bras et main, jambe
+const SCAPULA := 0.07  # l'épaule se lève quand le bras passe au-dessus de la tête (m)
+const TIPTOE := 0.08   # pointe des pieds quand on pousse pour aller chercher (m)
 ## Position de repos (stick au centre) et rayon couvert par le stick, en mètres dans le plan de la paroi.
-const REST := [Vector2(-0.12, 0.28), Vector2(0.12, 0.28), Vector2(-0.1, -0.55), Vector2(0.1, -0.55)]
-const REACH := [0.56, 0.56, 0.72, 0.72]
+const REST := [Vector2(-0.12, 0.3), Vector2(0.12, 0.3), Vector2(-0.1, -0.55), Vector2(0.1, -0.55)]
+const REACH := [0.62, 0.62, 0.72, 0.72]
 ## Zones atteignables, d'après les amplitudes articulaires (repère du membre : x vers l'extérieur, y vers le haut, m).
 const LEG_TOP := 0.15   # pied haut : au plus 15 cm au-dessus de la hanche (flexion de hanche ~120°)
 const LEG_IN := -0.12   # le pied ne passe pas sous l'autre jambe
@@ -90,6 +93,8 @@ var _place_t := 0.0    # temps restant pour planter le piton en cours
 var _place_limb := -1
 var _place_spot := Vector3.ZERO
 var _place_n := Vector3.BACK
+var _elev: Array[float] = [0.0, 0.0]  # élévation de l'omoplate de chaque bras (0 à 1)
+var tiptoe := false  # sur la pointe des pieds
 var twist := 0.0  # rotation du bassin et du buste par rapport à la paroi (rad, ±1,2 : de profil)
 
 # rendu
@@ -523,6 +528,10 @@ func _process(delta: float) -> void:
 			target = root + Vector3.DOWN * (reach(i) * 0.9) + n * 0.12  # pend dans le vide
 		end_pos[i] = end_pos[i].move_toward(target, speed * delta)
 	_update_twist(delta, n, r)
+	tiptoe = (controlled[LH] and not attached[LH]) or (controlled[RH] and not attached[RH])
+	for i in [LH, RH]:  # l'épaule se lève quand le bras va au-dessus de la tête
+		var dir := (end_pos[i] - _root(i, B, U, r)).normalized()
+		_elev[i] = move_toward(_elev[i], clampf(dir.dot(U) * 1.6 - 0.6, 0.0, 1.0), 3.0 * delta)
 	_update_loads(wall.big_normal(B.y))
 	_update_fatigue(delta)
 	if _check_fall():
@@ -598,7 +607,7 @@ func _stick_target(i: int, root: Vector3, n: Vector3) -> Vector3:
 	if p.y < 0.03:
 		p.y = 0.03
 	var d := p - root
-	var l := reach(i) * 0.99 + b
+	var l := reach(i) + b
 	if d.length() > l:
 		p = root + d.normalized() * l
 	return p
@@ -716,23 +725,28 @@ func _solve_body(delta: float) -> void:
 	if nh > 0 and nf > 0:
 		want = (sh / nh + sf / nf) * 0.5
 		var fy := sf.y / nf
-		if reaching:  # on pousse sur les jambes pour aller chercher
-			want.y = fy + 1.0
+		if reaching:  # on pousse sur les jambes, sur la pointe des pieds, pour aller chercher
+			want.y = fy + 1.35
 		else:  # repos : pendu sur des bras presque tendus, jambes fléchies au besoin
-			want.y = clampf(sh.y / nh - 0.8, fy + 0.5, fy + 1.0)
+			want.y = clampf(sh.y / nh - 0.85, fy + 0.5, fy + 1.15)
 	elif nh > 0:
 		want = sh / nh + Vector3.DOWN * 0.75
 	elif nf > 0:
 		want = sf / nf + Vector3.UP * 0.95
 	var n := wall.normal(want.x, want.y)
 	# bassin loin de la roche en dévers, collé sur la dalle, rapproché quand on pousse pour aller chercher
-	var gap := clampf(BODY_GAP - wall.big_normal(want.y).y * 0.6, 0.18, 0.45) - (0.06 if reaching else 0.0)
+	var gap := clampf(BODY_GAP - wall.big_normal(want.y).y * 0.6, 0.18, 0.45)
+	if reaching:  # on colle le bassin pour aller chercher haut
+		gap = maxf(0.12, gap - 0.14)
 	want = wall.surface(want.x, want.y) + n * gap
 	if _jete > 0.0:  # élan : le corps part puis revient
 		B = _jete_base + _jete_dir * (0.3 * sin(PI * (1.0 - _jete / JETE_TIME)))
 	elif body_active:  # corps placé au stick, dans ce que les membres permettent
-		var pl := _plane(wall.normal(_body_base.x, _body_base.y))
+		var nb := wall.normal(_body_base.x, _body_base.y)
+		var pl := _plane(nb)
 		var t := _body_base + (pl[1] * body_stick.x + pl[0] * body_stick.y) * BODY_RANGE
+		# vers le haut : on colle le bassin ; vers le bas : on l'écarte de la paroi
+		t += nb * (-0.12 * body_stick.y if body_stick.y > 0.0 else 0.25 * -body_stick.y)
 		B = B.move_toward(t, 1.2 * delta)
 	elif hanging and nh + nf == 0:  # pendu à la corde sous le piton, contre la paroi
 		var hp := _hang_p + Vector3.DOWN * _hang_r * 0.95
@@ -760,9 +774,17 @@ func _solve_body(delta: float) -> void:
 		var d := harness() - _hang_p
 		if d.length() > _hang_r:
 			B -= d.normalized() * (d.length() - _hang_r)
-		var s := wall.depth(B.x, B.y) + 0.22
+		var s := wall.depth(B.x, B.y) + 0.12
 		if B.z < s:
 			B.z = s
+
+
+## Bout du membre accroché pour les longueurs : la main, ou la cheville (en retrait et au-dessus de la pointe du pied).
+func _joint_end(i: int) -> Vector3:
+	if i < 2:
+		return anchor[i]
+	var nw := wall.normal(anchor[i].x, anchor[i].y)
+	return anchor[i] + nw * ANKLE.x + U * (ANKLE.y + (TIPTOE if tiptoe else 0.0))
 
 
 ## Ramène le corps à portée des membres accrochés (les mains en dernier : elles l'emportent).
@@ -770,8 +792,8 @@ func _constrain(r: Vector3, bonus: float) -> void:
 	for i in [LF, RF, LH, RH]:
 		if not attached[i]:
 			continue
-		var d := anchor[i] - _root(i, B, U, r)
-		var l := reach(i) * 0.98 + bonus
+		var d := _joint_end(i) - _root(i, B, U, r)
+		var l := (reach(i) if i < 2 else length(i)) + bonus
 		if d.length() > l:
 			B += d.normalized() * (d.length() - l)
 		# le corps se place pour que le membre reste dans une position possible
@@ -781,7 +803,7 @@ func _constrain(r: Vector3, bonus: float) -> void:
 		if z.distance_to(lo) > 0.001:
 			var pl := _plane(n)
 			B += pl[1] * ((lo.x - z.x) * SIDE[i]) + pl[0] * (lo.y - z.y)
-	var s := wall.depth(B.x, B.y) + 0.22
+	var s := wall.depth(B.x, B.y) + 0.12
 	if B.z < s:
 		B.z = s
 
@@ -818,7 +840,7 @@ static func _right(u: Vector3, n: Vector3) -> Vector3:
 func _root(i: int, b: Vector3, u: Vector3, r: Vector3) -> Vector3:
 	var rr := _turned(r, u, twist * (1.0 if i < 2 else 0.8))
 	if i < 2:
-		return b + u * 0.24 + rr * (SIDE[i] * 0.19)
+		return b + u * (0.24 + SCAPULA * _elev[i]) + rr * (SIDE[i] * 0.19)
 	return b - u * 0.26 + rr * (SIDE[i] * 0.1)
 
 
@@ -829,7 +851,7 @@ static func _turned(r: Vector3, u: Vector3, a: float) -> Vector3:
 ## Allonge du membre : la longueur du bras gagne jusqu'à ~17 cm quand on se met de profil du côté de la main.
 func reach(i: int) -> float:
 	if i >= LF:
-		return length(i)
+		return length(i) + (TIPTOE if tiptoe else 0.0)
 	return length(i) + 0.17 * maxf(0.0, sin(twist) * SIDE[i])
 
 
@@ -1028,7 +1050,7 @@ func _pose() -> Array:
 		if attached[i] and fatigue[i] > 0.7:
 			e += jit * ((fatigue[i] - 0.7) * 0.08)  # tremblement
 		if i >= LF:  # la jambe s'arrête à la cheville, en retrait de la pointe posée sur la prise
-			e += n * ANKLE.x + U * ANKLE.y
+			e += n * ANKLE.x + U * (ANKLE.y + (TIPTOE if tiptoe and attached[i] else 0.0))
 		var pole: Vector3
 		if i < 2:
 			pole = -U * 0.6 + n * 0.6 + r * (SIDE[i] * 0.5)
@@ -1074,7 +1096,7 @@ func _render(chest: Vector3, pelvis: Vector3, head: Vector3, r: Vector3, roots: 
 		if arm:
 			parts[3].transform = Transform3D(Basis.from_scale(Vector3.ONE * 0.055), ends[i])
 		else:
-			var toe: Vector3 = ends[i] - n * ANKLE.x - u * ANKLE.y
+			var toe: Vector3 = ends[i] - n * ANKLE.x - u * (ANKLE.y + (TIPTOE if tiptoe and attached[i] else 0.0))
 			parts[3].transform = Transform3D(Basis(r * 0.1, u * 0.07, n * 0.24), toe + n * 0.11 + u * 0.03)
 		_limb_mat[i].set_shader_parameter("albedo", limb_color(i))
 		_markers[i].visible = controlled[i]
