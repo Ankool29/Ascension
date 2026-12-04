@@ -1,5 +1,7 @@
-// Granit sculpté du couloir : une grille plane déplacée par la carte de hauteur (prises comprises),
-// colorée par la carte de couleur (teintes, magnésie), avec des cristaux et un grain fin. Cel shading.
+// Granit du couloir, dans l'esprit de Cairn : une grille plane déplacée par la carte de hauteur (blocs et prises),
+// colorée par la carte de couleur, rendue en cel shading à trois tons avec des ombres bleutées,
+// des traits d'encre dans les ruptures de pente, un liseré clair sur les dessus (les prises se lisent)
+// et une texture peinte à larges touches.
 shader_type spatial;
 render_mode specular_disabled;
 
@@ -8,11 +10,18 @@ uniform sampler2D color_tex : source_color, filter_linear, repeat_disable;
 uniform vec2 origin;  // coin bas-gauche du couloir (m)
 uniform vec2 extent;  // taille du couloir (m)
 uniform vec2 texel;   // un pixel, en coordonnées de texture
-uniform float shade = 0.5;
+uniform vec3 shadow_tint = vec3(0.42, 0.47, 0.64);  // ombres bleutées
 varying vec3 wpos;
 
-float hash(vec3 p) {
-	return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+float hash(vec2 p) {
+	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 }
 
 void vertex() {
@@ -23,27 +32,30 @@ void vertex() {
 }
 
 void fragment() {
-	// normale au pixel, tirée de la carte de hauteur : arêtes nettes
 	float hx1 = texture(height_tex, UV + vec2(texel.x, 0.0)).r;
 	float hx0 = texture(height_tex, UV - vec2(texel.x, 0.0)).r;
 	float hy1 = texture(height_tex, UV + vec2(0.0, texel.y)).r;
 	float hy0 = texture(height_tex, UV - vec2(0.0, texel.y)).r;
 	vec2 step_m = texel * extent * 2.0;
-	vec3 n = normalize(vec3(-(hx1 - hx0) / step_m.x, -(hy1 - hy0) / step_m.y, 1.0));
+	vec2 grad = vec2((hx1 - hx0) / step_m.x, (hy1 - hy0) / step_m.y);
+	vec3 n = normalize(vec3(-grad, 1.0));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	vec3 c = texture(color_tex, UV).rgb;
-	// cristaux du granit : biotite noire, quartz et feldspath clairs, un peu de rose
-	// (estompés au loin pour ne pas fourmiller)
-	float near = 1.0 - smoothstep(2.5, 7.0, length(VERTEX));
-	float h = hash(floor(wpos * 90.0));
-	if (h > 0.96) c *= mix(1.0, 0.55, near);
-	else if (h < 0.03) c = mix(c, vec3(0.92, 0.91, 0.88), 0.35 * near);
-	else if (h < 0.07) c *= mix(vec3(1.0), vec3(1.06, 0.97, 0.94), near);
+	// touches de peinture : deux échelles de bruit, posterisées
+	float b = vnoise(wpos.xy * vec2(2.5, 6.0)) * 0.6 + vnoise(wpos.xy * 11.0 + 7.0) * 0.4;
+	c *= 0.9 + 0.1 * floor(b * 3.0 + 0.5) / 1.5;
+	// liseré clair sur les dessus (rebords, prises)
+	c = mix(c, vec3(0.86, 0.82, 0.74), smoothstep(0.45, 0.7, n.y) * 0.45);
+	// encre dans les ruptures de pente (sous les arêtes, joints)
+	float steep = length(grad);
+	c *= mix(1.0, 0.35, smoothstep(2.2, 4.0, steep));
 	ALBEDO = c;
 }
 
 void light() {
 	float nd = dot(NORMAL, LIGHT);
-	float lit = smoothstep(0.0, 0.06, nd) * smoothstep(0.35, 0.5, ATTENUATION);
-	DIFFUSE_LIGHT += mix(shade, 1.0, lit) * LIGHT_COLOR / PI;
+	float sh = smoothstep(0.35, 0.5, ATTENUATION);
+	// trois tons : plein soleil, demi-teinte, ombre bleutée
+	float lit = (step(0.0, nd) * 0.55 + step(0.45, nd) * 0.45) * sh;
+	DIFFUSE_LIGHT += mix(shadow_tint, vec3(1.0), lit) * LIGHT_COLOR / PI;
 }

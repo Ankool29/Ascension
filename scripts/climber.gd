@@ -246,30 +246,10 @@ func _start_place() -> void:
 	_place_n = spot[1]
 
 
-## Endroit où planter près de l'épaule : la fissure, sinon juste sous un rebord de strate. [position, normale] ou [].
+## Endroit où planter près de l'épaule : une fente de la roche (joint entre blocs, diaclase, fissure). [position, normale] ou [].
 func _piton_spot(i: int) -> Array:
 	var n := wall.normal(B.x, B.y)
-	var root := _root(i, B, U, _right(U, n))
-	var y := root.y - 0.3
-	while y < root.y + 0.55:
-		if Wall.in_crack(y):
-			var cx := Wall.crack_x(y)
-			var p := wall.surface(cx, y)
-			if p.distance_to(root) < 0.6:
-				return [p, wall.normal(cx, y)]
-		y += 0.1
-	var best: Array = []
-	var bd := 0.8  # portée du bras avec le marteau
-	for dx in [0.0, 0.2, -0.2, 0.4, -0.4]:
-		var x: float = root.x + dx * SIDE[i]
-		for k in [-1.0, 0.0, 1.0]:  # rebords de strates au-dessus et au-dessous de l'épaule
-			var ly := Wall.lip_y(x, root.y + k * Wall.STRATA) - 0.06
-			var p := wall.surface(x, ly)
-			var dd := p.distance_to(root)
-			if dd < bd:
-				bd = dd
-				best = [p, wall.normal(x, ly)]
-	return best
+	return wall.seam_spot(_root(i, B, U, _right(U, n)), 0.7)
 
 
 func _plane(n: Vector3) -> Array[Vector3]:

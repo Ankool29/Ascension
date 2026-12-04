@@ -48,5 +48,6 @@ void fragment() {
 void light() {
 	float nd = dot(NORMAL, LIGHT);
 	float lit = smoothstep(0.0, 0.06, nd) * smoothstep(0.35, 0.5, ATTENUATION);
-	DIFFUSE_LIGHT += mix(shade, 1.0, lit) * LIGHT_COLOR / PI;
+	// ombres bleutées, comme la roche
+	DIFFUSE_LIGHT += mix(vec3(0.42, 0.47, 0.64) * (shade / 0.5), vec3(1.0), lit) * LIGHT_COLOR / PI;
 }

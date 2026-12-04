@@ -12,5 +12,15 @@
 - Surbrillance : anneaux autour des prises à portée (`set_lit`).
 - Adhérence : sur la dalle, un pied tient sur la roche lisse (appui `ADH`, prise 0,7), si aucune prise n'est visée.
 
+## Refonte dans l'esprit de Cairn (validée)
+- La roche est découpée en grands blocs (Voronoï ~2,1 × 1 m) eux-mêmes taillés en facettes (~0,75 × 0,42 m),
+  chacun avec son plan incliné ; joints marqués entre blocs. Arêtes franches mais adoucies sur 3 cm (pas d'escalier).
+- Les prises naissent de la géométrie (`_detect_natural`) : là où la roche recule en montant (dessus d'un bloc qui
+  avance). Profondeur de la marche > 11 cm : bac ; > 5 cm : bonne ; sinon moyenne. Les prises sculptées ne servent
+  plus qu'au départ, au sommet, aux bacs de repos, aux écailles friables et à combler les passages sans prise.
+- Pitons : dans un joint entre blocs, une diaclase ou la fissure (`seam_spot`).
+- Rendu : cel shading à trois tons, ombres bleutées (roche et grimpeur), encre dans les ruptures de pente,
+  liseré clair sur les dessus, texture peinte à larges touches. Cuisson de la carte répartie sur les cœurs.
+
 ## Livraison 2 : patine
 - Lichens, coulées sombres sous les reliefs, touffes d'herbe dans les fissures et sur les vires, creux plus sombres.
