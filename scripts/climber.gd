@@ -1,7 +1,8 @@
 class_name Climber
 extends Node3D
 ## Grimpeur : quatre membres pilotés au stick (position, pas vitesse), corps placé automatiquement
-## au centre des appuis, fatigue par membre lue à la couleur, chute en pantin (points et liens).
+## au centre des appuis ou au stick corps (avec jeté), fatigue par membre lue à la couleur,
+## chute en pantin (points et liens).
 
 signal fell(height: float)
 signal note(text: String)
@@ -17,7 +18,10 @@ const L2 := [0.29, 0.29, 0.43, 0.43]  # avant-bras, jambe
 ## Position de repos (stick au centre) et rayon couvert par le stick, en mètres dans le plan de la paroi.
 const REST := [Vector2(-0.12, 0.28), Vector2(0.12, 0.28), Vector2(-0.1, -0.55), Vector2(0.1, -0.55)]
 const REACH := [0.56, 0.56, 0.72, 0.72]
-const GRAB_R := 0.17     # distance main/prise pour saisir
+const GRAB_R := 0.25     # distance entre le geste et la prise pour saisir
+const BODY_RANGE := 0.4  # déplacement du corps au stick corps (m)
+const JETE_TIME := 0.55  # durée de l'élan d'un jeté (s)
+const JETE_BONUS := 0.25 # portée gagnée au sommet de l'élan (m)
 const BODY_GAP := 0.3    # distance du bassin à la paroi
 const SHAKE_DELAY := 0.4 # stick maintenu à fond vers le bas : secouer
 const COL_ARM := Color(0.22, 0.45, 0.6)
@@ -44,6 +48,16 @@ var falling := false
 var won := false
 var _t := 0.0
 var _rng := RandomNumberGenerator.new()
+# stick corps et jeté
+var body_active := false
+var body_stick := Vector2.ZERO
+var _body_base := Vector3.ZERO
+var _center_t := 0.0  # dernier moment où le stick corps était au centre
+var _edge_t := -1.0   # moment où il a atteint le bord d'un coup sec
+var _jete := 0.0      # temps restant de l'élan
+var _jete_dir := Vector3.ZERO
+var _jete_base := Vector3.ZERO
+var _jete_grab := false
 
 # rendu
 var _limb_mat: Array[ShaderMaterial] = []
@@ -97,6 +111,105 @@ func stick_move(i: int, v: Vector2) -> void:
 	stick[i] = v
 
 
+func body_begin() -> void:
+	if falling or won:
+		return
+	body_active = true
+	_body_base = B
+	body_stick = Vector2.ZERO
+	_center_t = _t
+	_edge_t = -1.0
+
+
+func body_move(v: Vector2) -> void:
+	if not body_active:
+		return
+	if v.length() < 0.3:
+		_center_t = _t
+		_edge_t = -1.0
+	elif v.length() > 0.85 and body_stick.length() <= 0.85:
+		_edge_t = _t if _t - _center_t < 0.2 else -1.0  # coup sec du centre au bord
+	body_stick = v
+
+
+func body_end() -> void:
+	if not body_active:
+		return
+	body_active = false
+	if _edge_t >= 0.0 and _t - _edge_t < 0.35 and body_stick.length() > 0.8:
+		_start_jete(body_stick)
+	body_stick = Vector2.ZERO
+
+
+func _plane(n: Vector3) -> Array[Vector3]:
+	var tup := (Vector3.UP - n * n.dot(Vector3.UP)).normalized()
+	return [tup, tup.cross(n).normalized()]
+
+
+func _start_jete(v: Vector2) -> void:
+	var pl := _plane(wall.normal(B.x, B.y))
+	_jete_dir = (pl[1] * v.x + pl[0] * v.y).normalized()
+	_jete = JETE_TIME
+	_jete_base = B
+	_jete_grab = false
+	for i in 4:
+		if attached[i]:
+			fatigue[i] = minf(1.0, fatigue[i] + (0.15 if i < 2 else 0.06))
+
+
+## Portée en plus pendant l'élan d'un jeté.
+func _bonus() -> float:
+	if _jete <= 0.0:
+		return 0.0
+	return JETE_BONUS * sin(PI * (1.0 - _jete / JETE_TIME))
+
+
+func _end_jete() -> void:
+	_jete = 0.0
+	var r := _right(U, wall.normal(B.x, B.y))
+	for k in 8:
+		_constrain(r, 0.0)
+	for i in 4:  # ce qui est trop loin après l'élan décroche
+		if attached[i] and anchor[i].distance_to(_root(i, B, U, r)) > length(i) * 1.08:
+			_release(i)
+			note.emit(NAMES[i] + " décroche !")
+	if not _jete_grab:  # jeté raté : le choc fait lâcher une main fatiguée
+		for i in 2:
+			if attached[i] and fatigue[i] > 0.6:
+				_release(i)
+				note.emit(NAMES[i] + " lâche !")
+
+
+## La prise peut-elle être saisie par ce membre : à portée du bras ou de la jambe et du geste du stick.
+func can_reach(i: int, h: int, root: Vector3, n: Vector3) -> bool:
+	var p := wall.hold_pos[h]
+	var b := _bonus()
+	if p.distance_to(root) > length(i) * 1.02 + b:
+		return false
+	var pl := _plane(n)
+	var d := p - root
+	var v: Vector2 = (Vector2(d.dot(pl[1]), d.dot(pl[0])) - REST[i]) / (REACH[i] + b)
+	return v.length() <= 1.08
+
+
+## Prise saisissable la plus proche de p, ou -1. Pendant un jeté, le corps file vers la prise visée :
+## on cherche alors le long du geste, de l'épaule jusqu'à p.
+func _candidate(i: int, root: Vector3, n: Vector3, p: Vector3) -> int:
+	var best := -1
+	var bd := GRAB_R
+	var from := p
+	if _jete > 0.0:
+		from = root + (p - root) * 0.35
+	var mid := (from + p) * 0.5
+	for h in wall.holds_in(mid, GRAB_R + from.distance_to(p) * 0.5):
+		var q := wall.hold_pos[h]
+		var d := q.distance_to(Geometry3D.get_closest_point_to_segment(q, from, p))
+		if d < bd and can_reach(i, h, root, n):
+			bd = d
+			best = h
+	return best
+
+
 func stick_end(i: int) -> void:
 	if not controlled[i]:
 		return
@@ -112,6 +225,9 @@ func reset() -> void:
 	falling = false
 	won = false
 	_t = 0.0
+	_jete = 0.0
+	body_active = false
+	body_stick = Vector2.ZERO
 	for i in 4:
 		fatigue[i] = 0.0
 		controlled[i] = false
@@ -150,9 +266,13 @@ func _release(i: int) -> void:
 func _try_grab(i: int) -> void:
 	var n := wall.normal(B.x, B.y)
 	var root := _root(i, B, U, _right(U, n))
-	var h := wall.find_hold(end_pos[i], GRAB_R, root, length(i) * 1.02)
+	var h := _candidate(i, root, n, _stick_target(i, root, n))
+	if h < 0:
+		h = _candidate(i, root, n, end_pos[i])
 	if h >= 0:
 		_attach(i, h)
+		if _jete > 0.0:
+			_jete_grab = true
 	elif i >= LF and end_pos[i].y < 0.25:
 		anchor[i] = Vector3(end_pos[i].x, 0.03, end_pos[i].z)
 		attached[i] = true
@@ -169,6 +289,10 @@ func _process(delta: float) -> void:
 	if won:
 		_draw_pose()
 		return
+	if _jete > 0.0:
+		_jete -= delta
+		if _jete <= 0.0:
+			_end_jete()
 	var n := wall.normal(B.x, B.y)
 	var r := _right(U, n)
 	for i in 4:
@@ -210,13 +334,14 @@ func _process(delta: float) -> void:
 func _stick_target(i: int, root: Vector3, n: Vector3) -> Vector3:
 	var tup := (Vector3.UP - n * n.dot(Vector3.UP)).normalized()
 	var tr := tup.cross(n).normalized()
-	var o: Vector2 = REST[i] + stick[i] * REACH[i]
+	var b := _bonus()
+	var o: Vector2 = REST[i] + stick[i] * (REACH[i] + b)
 	var p := root + tr * o.x + tup * o.y
 	p = wall.surface(p.x, p.y) + wall.normal(p.x, p.y) * 0.04
 	if p.y < 0.03:
 		p.y = 0.03
 	var d := p - root
-	var l := length(i) * 0.99
+	var l := length(i) * 0.99 + b
 	if d.length() > l:
 		p = root + d.normalized() * l
 	return p
@@ -252,6 +377,7 @@ func _update_loads(n: Vector3) -> void:
 
 
 func _update_fatigue(delta: float) -> void:
+	var r := _right(U, wall.normal(B.x, B.y))
 	var n_att := 0
 	for i in 4:
 		if attached[i]:
@@ -265,7 +391,14 @@ func _update_fatigue(delta: float) -> void:
 		var grip: float = 1.0 if h < 0 else Wall.GRIP[wall.hold_q[h]]
 		var arm := i < 2
 		var d := (load[i] / grip - (0.12 if arm else 0.4)) * (0.2 if arm else 0.08)
-		if d < 0.0 or h == -1:  # au sol, on ne se fatigue pas
+		if d < 0.0:
+			d = -0.025
+		# membre tendu à bloc, ou corps tenu au stick loin de sa position : effort en plus
+		var stretch := anchor[i].distance_to(_root(i, B, U, r)) / length(i)
+		d += maxf(0.0, stretch - 0.88) * (0.8 if arm else 0.4)
+		if body_active and arm:
+			d += 0.02 * body_stick.length()
+		if h == -1:  # au sol, on ne se fatigue pas
 			d = -0.025
 		fatigue[i] = clampf(fatigue[i] + d * delta, 0.0, 1.0)
 		if h >= 0 and wall.hold_q[h] == Wall.FRIABLE and load[i] > 0.06:
@@ -326,7 +459,13 @@ func _solve_body(delta: float) -> void:
 		want = sf / nf + Vector3.UP * 0.95
 	var n := wall.normal(want.x, want.y)
 	want = wall.surface(want.x, want.y) + n * BODY_GAP
-	if not controlled.has(true):  # le corps reste en place pendant qu'on vise une prise
+	if _jete > 0.0:  # élan : le corps part puis revient
+		B = _jete_base + _jete_dir * (0.3 * sin(PI * (1.0 - _jete / JETE_TIME)))
+	elif body_active:  # corps placé au stick, dans ce que les membres permettent
+		var pl := _plane(wall.normal(_body_base.x, _body_base.y))
+		var t := _body_base + (pl[1] * body_stick.x + pl[0] * body_stick.y) * BODY_RANGE
+		B = B.move_toward(t, 1.2 * delta)
+	elif not controlled.has(true):  # le corps reste en place pendant qu'on vise une prise
 		B = B.move_toward(want, 0.9 * delta)
 	var wu := Vector3.UP * 1.5
 	if nh > 0 and nf > 0:
@@ -335,17 +474,23 @@ func _solve_body(delta: float) -> void:
 	wu = (wu - n * n.dot(wu)).normalized()
 	U = U.slerp(wu, minf(1.0, 4.0 * delta)).normalized()
 	var r := _right(U, n)
+	var b := _bonus()
 	for it in 8:
-		for i in 4:
-			if not attached[i]:
-				continue
-			var d := anchor[i] - _root(i, B, U, r)
-			var l := length(i) * 0.98
-			if d.length() > l:
-				B += d.normalized() * (d.length() - l)
-		var s := wall.depth(B.x, B.y) + 0.22
-		if B.z < s:
-			B.z = s
+		_constrain(r, b)
+
+
+## Ramène le corps à portée des membres accrochés (les mains en dernier : elles l'emportent).
+func _constrain(r: Vector3, bonus: float) -> void:
+	for i in [LF, RF, LH, RH]:
+		if not attached[i]:
+			continue
+		var d := anchor[i] - _root(i, B, U, r)
+		var l := length(i) * 0.98 + bonus
+		if d.length() > l:
+			B += d.normalized() * (d.length() - l)
+	var s := wall.depth(B.x, B.y) + 0.22
+	if B.z < s:
+		B.z = s
 
 
 func _update_lit(n: Vector3) -> void:
@@ -355,9 +500,10 @@ func _update_lit(n: Vector3) -> void:
 		if not controlled[i] or shaking[i]:
 			continue
 		var root := _root(i, B, U, r)
-		for h in wall.holds_in(root, length(i)):
-			lit[h] = maxi(lit.get(h, 0), 1)
-		var best := wall.find_hold(end_pos[i], GRAB_R, root, length(i) * 1.02)
+		for h in wall.holds_in(root, length(i) * 1.02 + _bonus()):
+			if can_reach(i, h, root, n):
+				lit[h] = maxi(lit.get(h, 0), 1)
+		var best := _candidate(i, root, n, _stick_target(i, root, n))
 		if best >= 0:
 			lit[best] = 2
 	wall.set_lit(lit)
@@ -390,6 +536,8 @@ static func _ik(a: Vector3, t: Vector3, l1: float, l2: float, pole: Vector3) -> 
 
 func _start_fall() -> void:
 	falling = true
+	_jete = 0.0
+	body_active = false
 	for i in 4:
 		controlled[i] = false
 		shaking[i] = false
@@ -522,10 +670,14 @@ func _pose() -> Array:
 		if i < 2:
 			pole = -U * 0.6 + n * 0.6 + r * (SIDE[i] * 0.5)
 		else:
-			pole = n + r * (SIDE[i] * 0.5) + U * 0.2
+			pole = -n * 0.7 + r * (SIDE[i] * 0.7) + U * 0.3  # genoux vers la paroi et en dehors
 		var res := _ik(root, e, L1[i], L2[i], pole)
+		var m := res[0]
+		var s := wall.depth(m.x, m.y) + 0.07
+		if m.z < s:  # le genou ou le coude ne rentre pas dans la roche
+			m.z = s
 		roots.append(root)
-		mids.append(res[0])
+		mids.append(m)
 		ends.append(res[1])
 	return [B + U * 0.2, B - U * 0.26, B + U * 0.47 + n * 0.04, roots, mids, ends, r, n]
 

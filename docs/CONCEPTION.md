@@ -9,6 +9,9 @@ Jeu d'escalade-survie en 3D inspiré de Cairn (The Game Bakers), pensé pour le 
 - Relâcher le stick saisit la prise la plus proche si elle est à portée ; les prises atteignables s'allument pendant le geste.
   Sans prise, le membre pend dans le vide.
 - Le corps se place tout seul au centre des appuis (poussée automatique) : monter un pied puis le poser fait remonter le grimpeur.
+- Un petit stick corps, au centre : il déplace le bassin dans ce que les membres permettent (la poussée automatique
+  s'arrête tant qu'on le tient). Un coup sec puis relâcher lance un jeté : élan qui allonge la portée un court instant,
+  au prix d'endurance.
 - Deux membres libres : l'endurance fond ; trois membres libres : chute.
 - Le haut de l'écran sert à voir la paroi : un doigt fait tourner la caméra, deux doigts zooment.
 

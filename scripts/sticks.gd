@@ -1,17 +1,19 @@
 class_name Sticks
 extends Control
-## Quatre sticks en bas de l'écran (mains en haut, pieds en bas), multitouche.
+## Quatre sticks en bas de l'écran (mains en haut, pieds en bas) et un petit stick corps au centre, multitouche.
 ## Ailleurs sur l'écran : un doigt fait tourner la caméra, deux doigts zooment.
 
 signal camera_drag(rel: Vector2)
 signal camera_pinch(factor: float)
 
-const LABELS := ["MG", "MD", "PG", "PD"]
+const LABELS := ["MG", "MD", "PG", "PD", "CORPS"]
+const BODY := 4
+const BODY_COL := Color(0.95, 0.95, 0.95)
 
 var climber: Climber
-var _touch := {}  # index du doigt -> stick (0..3) ou -1 (caméra)
+var _touch := {}  # index du doigt -> stick (0..4) ou -1 (caméra)
 var _cam := {}    # index du doigt -> position (doigts caméra)
-var _val: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]  # repère écran
+var _val: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]  # repère écran
 
 
 func _ready() -> void:
@@ -21,12 +23,14 @@ func _ready() -> void:
 
 func center(i: int) -> Vector2:
 	var s := get_viewport_rect().size
+	if i == BODY:
+		return Vector2(s.x * 0.5, s.y * 0.8275)
 	return Vector2(s.x * (0.22 if i % 2 == 0 else 0.78), s.y * (0.755 if i < 2 else 0.9))
 
 
-func radius() -> float:
+func radius(i := 0) -> float:
 	var s := get_viewport_rect().size
-	return minf(s.x * 0.15, s.y * 0.066)
+	return minf(s.x * 0.15, s.y * 0.066) * (0.62 if i == BODY else 1.0)
 
 
 func top_of_sticks() -> float:
@@ -35,11 +39,11 @@ func top_of_sticks() -> float:
 
 func _pick(pos: Vector2) -> int:
 	var best := -1
-	var bd := radius() * 1.4
-	for i in 4:
+	var bd := 1.4
+	for i in 5:
 		if _touch.values().has(i):
 			continue
-		var d := pos.distance_to(center(i))
+		var d := pos.distance_to(center(i)) / radius(i)
 		if d < bd:
 			bd = d
 			best = i
@@ -47,11 +51,14 @@ func _pick(pos: Vector2) -> int:
 
 
 func _apply(i: int, pos: Vector2) -> void:
-	var v := (pos - center(i)) / radius()
+	var v := (pos - center(i)) / radius(i)
 	if v.length() > 1.0:
 		v = v.normalized()
 	_val[i] = v
-	climber.stick_move(i, Vector2(v.x, -v.y))
+	if i == BODY:
+		climber.body_move(Vector2(v.x, -v.y))
+	else:
+		climber.stick_move(i, Vector2(v.x, -v.y))
 
 
 func _input(e: InputEvent) -> void:
@@ -59,14 +66,20 @@ func _input(e: InputEvent) -> void:
 		if e.pressed:
 			var s := _pick(e.position)
 			_touch[e.index] = s
-			if s >= 0:
+			if s == BODY:
+				climber.body_begin()
+				_apply(s, e.position)
+			elif s >= 0:
 				climber.stick_begin(s)
 				_apply(s, e.position)
 			else:
 				_cam[e.index] = e.position
 		elif _touch.has(e.index):
 			var s: int = _touch[e.index]
-			if s >= 0:
+			if s == BODY:
+				climber.body_end()
+				_val[s] = Vector2.ZERO
+			elif s >= 0:
 				climber.stick_end(s)
 				_val[s] = Vector2.ZERO
 			_touch.erase(e.index)
@@ -112,3 +125,14 @@ func _draw() -> void:
 		var kc := climber.limb_color(i) if climber else col
 		draw_circle(k, r * 0.36, kc)
 		draw_arc(k, r * 0.36, 0.0, TAU, 24, col, 3.0, true)
+	# stick corps : s'illumine pendant l'élan d'un jeté
+	var bc := center(BODY)
+	var br := radius(BODY)
+	var jete := climber != null and climber._jete > 0.0
+	draw_circle(bc, br, Color(1, 1, 1, 0.35) if jete else Color(0, 0, 0, 0.3))
+	draw_arc(bc, br, 0.0, TAU, 40, BODY_COL, 3.0, true)
+	draw_string(font, bc + Vector2(-br * 0.5, -br * 0.5), LABELS[BODY], HORIZONTAL_ALIGNMENT_LEFT, -1,
+			int(br * 0.3), BODY_COL)
+	var bk := bc + _val[BODY] * br
+	draw_circle(bk, br * 0.38, Color(0.75, 0.32, 0.18))
+	draw_arc(bk, br * 0.38, 0.0, TAU, 24, BODY_COL, 2.5, true)
