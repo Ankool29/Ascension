@@ -4,3 +4,8 @@
 - Les membres peuvent traverser légèrement la paroi (pas de collision des bras et jambes, seulement des mains et pieds).
 - Le pantin de chute ne se cogne qu'à la paroi et au sol (pas aux prises).
 - Fatigue à mi-chemin : la couleur passe par un gris terne entre le bleu de la veste et l'orange.
+- Corrigé : avec la roche en blocs, le corps tremblait (normale et profondeur prises au point exact, qui sautent
+  d'une facette à l'autre). Le corps utilise maintenant une surface lissée (`smooth_depth`, `smooth_normal`)
+  et ne rentre pas dans la roche (`max_depth`).
+- Corrigé : saisie mesurée le long de la paroi (la profondeur des blocs empêchait de saisir), prises allumées
+  toujours atteignables au stick, viser une prise tout en bas ne fait plus secouer le bras.

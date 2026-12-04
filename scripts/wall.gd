@@ -273,6 +273,24 @@ func normal(x: float, y: float) -> Vector3:
 	return Vector3(-dx, -dy, 1.0).normalized()
 
 
+## Surface lissée sur ~40 cm : sert à placer le corps (pas de sauts d'une facette à l'autre).
+func smooth_depth(x: float, y: float) -> float:
+	return (depth(x, y) * 2.0 + depth(x - 0.2, y) + depth(x + 0.2, y) + depth(x, y - 0.2) + depth(x, y + 0.2)) / 6.0
+
+
+## Point le plus avancé de la roche autour de (x, y) : le corps ne doit pas y entrer.
+func max_depth(x: float, y: float, r := 0.15) -> float:
+	return maxf(maxf(depth(x, y), maxf(depth(x - r, y), depth(x + r, y))), maxf(depth(x, y - r), depth(x, y + r)))
+
+
+## Normale lissée : orientation du corps et des gestes.
+func smooth_normal(x: float, y: float) -> Vector3:
+	var e := 0.3
+	var dx := (smooth_depth(x + e, y) - smooth_depth(x - e, y)) / (2.0 * e)
+	var dy := (smooth_depth(x, y + e) - smooth_depth(x, y - e)) / (2.0 * e)
+	return Vector3(-dx, -dy, 1.0).normalized()
+
+
 ## Normale de la paroi sans les reliefs de détail : sert à répartir le poids (dalle, vertical, dévers).
 func big_normal(y: float) -> Vector3:
 	var e := 0.3

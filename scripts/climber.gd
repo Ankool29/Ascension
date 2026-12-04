@@ -248,7 +248,7 @@ func _start_place() -> void:
 
 ## Endroit où planter près de l'épaule : une fente de la roche (joint entre blocs, diaclase, fissure). [position, normale] ou [].
 func _piton_spot(i: int) -> Array:
-	var n := wall.normal(B.x, B.y)
+	var n := wall.smooth_normal(B.x, B.y)
 	return wall.seam_spot(_root(i, B, U, _right(U, n)), 0.7)
 
 
@@ -258,7 +258,7 @@ func _plane(n: Vector3) -> Array[Vector3]:
 
 
 func _start_jete(v: Vector2) -> void:
-	var pl := _plane(wall.normal(B.x, B.y))
+	var pl := _plane(wall.smooth_normal(B.x, B.y))
 	_jete_dir = (pl[1] * v.x + pl[0] * v.y).normalized()
 	_jete = JETE_TIME
 	_jete_base = B
@@ -277,7 +277,7 @@ func _bonus() -> float:
 
 func _end_jete() -> void:
 	_jete = 0.0
-	var r := _right(U, wall.normal(B.x, B.y))
+	var r := _right(U, wall.smooth_normal(B.x, B.y))
 	for k in 8:
 		_constrain(r, 0.0)
 	for i in 4:  # ce qui est trop loin après l'élan décroche
@@ -300,7 +300,7 @@ func can_reach(i: int, h: int, root: Vector3, n: Vector3) -> bool:
 	var pl := _plane(n)
 	var d := p - root
 	var v: Vector2 = (Vector2(d.dot(pl[1]), d.dot(pl[0])) - REST[i]) / (REACH[i] + b)
-	if v.length() > 1.08:
+	if v.length() > 1.0:  # le stick doit pouvoir l'atteindre
 		return false
 	var lo := _local(i, root, p, n)
 	return _zone(i, lo, twist).distance_to(lo) < 0.06
@@ -317,7 +317,9 @@ func _candidate(i: int, root: Vector3, n: Vector3, p: Vector3) -> int:
 	var mid := (from + p) * 0.5
 	for h in wall.holds_in(mid, GRAB_R + from.distance_to(p) * 0.5):
 		var q := wall.hold_pos[h]
-		var d := q.distance_to(Geometry3D.get_closest_point_to_segment(q, from, p))
+		var c := Geometry3D.get_closest_point_to_segment(q, from, p)
+		# distance mesurée le long de la paroi : la profondeur des blocs ne doit pas empêcher de saisir
+		var d := Vector2(q.x - c.x, q.y - c.y).length() + absf(q.z - c.z) * 0.25
 		if d < bd and can_reach(i, h, root, n):
 			bd = d
 			best = h
@@ -365,7 +367,7 @@ func reset() -> void:
 		anchor[i] = Vector3(x, 0.03, wall.depth(x, 0.0) + 0.14)
 		attached[i] = true
 		hold_id[i] = GROUND
-	B = Vector3(0.0, 1.05, wall.depth(0.0, 1.05) + BODY_GAP)
+	B = Vector3(0.0, 1.05, wall.smooth_depth(0.0, 1.05) + BODY_GAP)
 	U = Vector3.UP
 	for i in 4:
 		end_pos[i] = anchor[i]
@@ -390,7 +392,7 @@ func _release(i: int) -> void:
 
 
 func _try_grab(i: int) -> void:
-	var n := wall.normal(B.x, B.y)
+	var n := wall.smooth_normal(B.x, B.y)
 	var root := _root(i, B, U, _right(U, n))
 	var h := _candidate(i, root, n, _stick_target(i, root, n))
 	if h < 0:
@@ -476,7 +478,7 @@ func _process(delta: float) -> void:
 			_end_jete()
 	if hanging and not clipped and attached.count(true) >= 2:
 		hanging = false  # on a repris la paroi : on grimpe à nouveau
-	var n := wall.normal(B.x, B.y)
+	var n := wall.smooth_normal(B.x, B.y)
 	var r := _right(U, n)
 	if _place_t > 0.0:
 		_place_t -= delta
@@ -504,7 +506,8 @@ func _process(delta: float) -> void:
 				_bottom[i] += delta
 			else:
 				_bottom[i] = 0.0
-			shaking[i] = _bottom[i] > SHAKE_DELAY
+			# secouer seulement si le geste ne vise aucune prise (sinon on veut l'attraper, même tout en bas)
+			shaking[i] = _bottom[i] > SHAKE_DELAY and _candidate(i, root, n, _stick_target(i, root, n)) < 0
 			if shaking[i]:
 				target = root + Vector3.DOWN * (reach(i) * 0.85) + n * 0.25 + r * (sin(_t * 28.0) * 0.07)
 				speed = 4.0
@@ -590,7 +593,7 @@ func _stick_target(i: int, root: Vector3, n: Vector3) -> Vector3:
 	var z := _zone(i, Vector2(o.x * SIDE[i], o.y), twist)
 	o = Vector2(z.x * SIDE[i], z.y)
 	var p := root + tr * o.x + tup * o.y
-	p = wall.surface(p.x, p.y) + wall.normal(p.x, p.y) * 0.04
+	p = wall.surface(p.x, p.y) + wall.smooth_normal(p.x, p.y) * 0.04
 	if p.y < 0.03:
 		p.y = 0.03
 	var d := p - root
@@ -633,7 +636,7 @@ func _update_loads(n: Vector3) -> void:
 
 
 func _update_fatigue(delta: float) -> void:
-	var r := _right(U, wall.normal(B.x, B.y))
+	var r := _right(U, wall.smooth_normal(B.x, B.y))
 	var n_att := 0
 	for i in 4:
 		if attached[i]:
@@ -710,8 +713,8 @@ func _solve_body(delta: float) -> void:
 	var want := B
 	# aller chercher : une main en mouvement (pas celle qu'on secoue pour la reposer)
 	var reaching := false
-	for i in [LH, RH]:
-		if controlled[i] and not attached[i] and not shaking[i]:
+	for i in [LH, RH]:  # on ne pousse sur les jambes que pour aller chercher plus haut
+		if controlled[i] and not attached[i] and not shaking[i] and stick[i].y > 0.2:
 			reaching = true
 	var aiming_foot := (controlled[LF] and not shaking[LF]) or (controlled[RF] and not shaking[RF])
 	if nh > 0 and nf > 0:
@@ -725,16 +728,16 @@ func _solve_body(delta: float) -> void:
 		want = sh / nh + Vector3.DOWN * 0.75
 	elif nf > 0:
 		want = sf / nf + Vector3.UP * 0.95
-	var n := wall.normal(want.x, want.y)
+	var n := wall.smooth_normal(want.x, want.y)
 	# bassin loin de la roche en dévers, collé sur la dalle, rapproché quand on pousse pour aller chercher
 	var gap := clampf(BODY_GAP - wall.big_normal(want.y).y * 0.6, 0.18, 0.45)
 	if reaching:  # on colle le bassin pour aller chercher haut
 		gap = maxf(0.12, gap - 0.14)
-	want = wall.surface(want.x, want.y) + n * gap
+	want = Vector3(want.x, want.y, wall.smooth_depth(want.x, want.y)) + n * gap
 	if _jete > 0.0:  # élan : le corps part puis revient
 		B = _jete_base + _jete_dir * (0.3 * sin(PI * (1.0 - _jete / JETE_TIME)))
 	elif body_active:  # corps placé au stick, dans ce que les membres permettent
-		var nb := wall.normal(_body_base.x, _body_base.y)
+		var nb := wall.smooth_normal(_body_base.x, _body_base.y)
 		var pl := _plane(nb)
 		var t := _body_base + (pl[1] * body_stick.x + pl[0] * body_stick.y) * BODY_RANGE
 		# vers le haut : on colle le bassin ; vers le bas : on l'écarte de la paroi
@@ -742,7 +745,7 @@ func _solve_body(delta: float) -> void:
 		B = B.move_toward(t, 1.2 * delta)
 	elif hanging and nh + nf == 0:  # pendu à la corde sous le piton, contre la paroi
 		var hp := _hang_p + Vector3.DOWN * _hang_r * 0.95
-		hp.z = maxf(hp.z, wall.depth(hp.x, hp.y) + BODY_GAP)
+		hp.z = maxf(hp.z, wall.smooth_depth(hp.x, hp.y) + BODY_GAP)
 		B = B.move_toward(hp + U * 0.22, 1.5 * delta)
 	elif reaching:
 		B = B.move_toward(want, 0.8 * delta)
@@ -751,7 +754,7 @@ func _solve_body(delta: float) -> void:
 	var wu := Vector3.UP * 1.5
 	if nh > 0 and nf > 0:
 		wu += (sh / nh - sf / nf).normalized()
-	n = wall.normal(B.x, B.y)
+	n = wall.smooth_normal(B.x, B.y)
 	var r0 := _right(U, n)
 	for i in [LH, RH]:  # le buste se penche du côté de la main qui va loin
 		if controlled[i] and not attached[i]:
@@ -766,7 +769,7 @@ func _solve_body(delta: float) -> void:
 		var d := harness() - _hang_p
 		if d.length() > _hang_r:
 			B -= d.normalized() * (d.length() - _hang_r)
-		var s := wall.depth(B.x, B.y) + 0.12
+		var s := wall.max_depth(B.x, B.y) + 0.12
 		if B.z < s:
 			B.z = s
 
@@ -775,7 +778,7 @@ func _solve_body(delta: float) -> void:
 func _joint_end(i: int) -> Vector3:
 	if i < 2:
 		return anchor[i]
-	var nw := wall.normal(anchor[i].x, anchor[i].y)
+	var nw := wall.smooth_normal(anchor[i].x, anchor[i].y)
 	return anchor[i] + nw * ANKLE.x + U * (ANKLE.y + (TIPTOE if tiptoe else 0.0))
 
 
@@ -789,13 +792,13 @@ func _constrain(r: Vector3, bonus: float) -> void:
 		if d.length() > l:
 			B += d.normalized() * (d.length() - l)
 		# le corps se place pour que le membre reste dans une position possible
-		var n := wall.normal(B.x, B.y)
+		var n := wall.smooth_normal(B.x, B.y)
 		var lo := _local(i, _root(i, B, U, r), anchor[i], n)
 		var z := _zone(i, lo, twist)
 		if z.distance_to(lo) > 0.001:
 			var pl := _plane(n)
 			B += pl[1] * ((lo.x - z.x) * SIDE[i]) + pl[0] * (lo.y - z.y)
-	var s := wall.depth(B.x, B.y) + 0.12
+	var s := wall.max_depth(B.x, B.y) + 0.12
 	if B.z < s:
 		B.z = s
 
@@ -880,7 +883,7 @@ func _start_fall() -> void:
 	wall.set_lit({})
 	for sp in _spots:
 		sp.visible = false
-	var n := wall.normal(B.x, B.y)
+	var n := wall.smooth_normal(B.x, B.y)
 	var pose := _pose()
 	var ends: Array = pose[5]
 	var mids: Array = pose[4]
@@ -1029,7 +1032,7 @@ func _part(mesh: Mesh, m: Material) -> MeshInstance3D:
 
 ## [poitrine, bassin, tête, racines, coudes/genoux, mains/pieds, droite, normale]
 func _pose() -> Array:
-	var n := wall.normal(B.x, B.y)
+	var n := wall.smooth_normal(B.x, B.y)
 	var r := _right(U, n)
 	var jit := Vector3(sin(_t * 47.0), sin(_t * 53.0 + 1.0), 0.0)
 	var roots: Array[Vector3] = []
