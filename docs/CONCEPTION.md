@@ -30,6 +30,8 @@ Jeu d'escalade-survie en 3D inspiré de Cairn (The Game Bakers), pensé pour le 
 - Plus tard : pitons et relais avec la corde, verrou de genou, opposition dans un dièdre.
 
 ## Rendu
+- Roche naturelle : strates, prises en relief (bac, rebord, trou, réglette, pincée, écaille), magnésie sur les prises
+  déjà tenues.
 - 3D en cel shading avec contours (comme le jeu bonsaï), grimpeur en formes simples.
 
 ## Plus tard

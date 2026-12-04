@@ -271,6 +271,8 @@ func _attach(i: int, h: int) -> void:
 	attached[i] = true
 	hold_id[i] = h
 	anchor[i] = wall.hold_pos[h]
+	if i < 2:
+		wall.chalk(h)
 
 
 func _release(i: int) -> void:

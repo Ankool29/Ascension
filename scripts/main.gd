@@ -178,7 +178,7 @@ func _on_summit() -> void:
 func _chunk(pos: Vector3, n: Vector3) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = wall.rock_mesh
-	mi.material_override = Toon.mat(Wall.Q_COLOR[Wall.FRIABLE], 0.006)
+	mi.material_override = Toon.mat(Color(0.55, 0.42, 0.36))
 	mi.position = pos
 	add_child(mi)
 	_chunks.append([mi, n * 1.2 + Vector3(0, 0.5, 0), 2.5])
