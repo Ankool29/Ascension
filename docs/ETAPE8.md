@@ -18,3 +18,4 @@
 - Membres tendus jusqu'au bout de leur longueur. Portée debout depuis le sol : 1,93 m → 2,22 m.
 - Bassin : collé à 12 cm quand une main va chercher ; stick corps vers le haut = monter et coller, vers le bas =
   descendre et écarter (jusqu'à +25 cm).
+- Reposer un bras (le secouer, ou le laisser pendre) : le bassin descend tout seul et l'autre bras se tend.

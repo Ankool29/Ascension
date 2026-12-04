@@ -721,7 +721,12 @@ func _solve_body(delta: float) -> void:
 				sf += anchor[i]
 				nf += 1
 	var want := B
-	var reaching := (controlled[LH] and not attached[LH]) or (controlled[RH] and not attached[RH])
+	# aller chercher : une main en mouvement (pas celle qu'on secoue pour la reposer)
+	var reaching := false
+	for i in [LH, RH]:
+		if controlled[i] and not attached[i] and not shaking[i]:
+			reaching = true
+	var aiming_foot := (controlled[LF] and not shaking[LF]) or (controlled[RF] and not shaking[RF])
 	if nh > 0 and nf > 0:
 		want = (sh / nh + sf / nf) * 0.5
 		var fy := sf.y / nf
@@ -754,7 +759,7 @@ func _solve_body(delta: float) -> void:
 		B = B.move_toward(hp + U * 0.22, 1.5 * delta)
 	elif reaching:
 		B = B.move_toward(want, 0.8 * delta)
-	elif not controlled.has(true):  # le corps reste en place pendant qu'on vise une prise avec un pied
+	elif not aiming_foot:  # repos (bras qu'on repose compris) : le bassin descend, le bras qui tient se tend
 		B = B.move_toward(want, 0.9 * delta)
 	var wu := Vector3.UP * 1.5
 	if nh > 0 and nf > 0:
