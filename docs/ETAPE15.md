@@ -33,4 +33,10 @@
 - Repère sous la cible coloré : vert bac, jaune bonne, orange moyenne, rouge lisse.
 - Robot « joueur naïf » (`tools/bot3.gd`, vise au-dessus sans regarder) : presque toutes les saisies réussissent,
   au centre comme sur les côtés (il tombe vers 3–4 m par maladresse).
-- Reste : retravailler la forme de la roche pour qu'elle se lise mieux de loin.
+- Roche plus naturelle (demande du joueur : moins de formes marquées) : plus de cellules régulières ;
+  bancs ondulés et un peu inclinés, joints verticaux qui ne traversent que quelques bancs, tracés sinueux ;
+  la plupart des joints affleurent (trait à peine visible), seules les vraies marches marquent ; petites écailles
+  courtes et penchées, arrondies, qui donnent les prises ; dalle plus lisse, dévers plus découpé.
+- Bords de blocs non peints, beaucoup moins de prises taillées (voie d'origine 35 %, ailleurs 4 à 30 %),
+  écailles friables plus rares.
+- Robot naïf : monte d'environ 4 m en 30 s au centre et à 10 m, fatigue vers 20 %.

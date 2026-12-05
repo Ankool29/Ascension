@@ -13,9 +13,6 @@ const X_MAX := 8.0
 const FLANK_X := 31.0  # la falaise reste de face jusque-là (grimpable), puis tourne
 const STEP := 0.2     # maille de la surface grossière (hors couloir)
 const STEP_Y := 0.1
-const FACET := Vector2(2.1, 1.0)   # grands blocs, plus larges que hauts
-const SUBFACET := Vector2(0.75, 0.42)  # facettes qui découpent chaque bloc
-const FGRID0 := Vector2(-4.5, -2.5)  # coin de la grille des blocs
 const CELL := 0.5     # grille de recherche des prises
 const FX := 4.0       # demi-largeur de la fenêtre sculptée (elle suit le grimpeur)
 const CLIMB_X := 26.0 # centre de la fenêtre : jusqu'à ±26 m (falaise grimpable sur ±30 m)
@@ -62,12 +59,10 @@ var _size := PackedFloat32Array()
 var _rot := PackedFloat32Array()
 var _grid := {}
 var _prof := PackedFloat32Array()
-var _fc := PackedFloat32Array()  # par bloc : centre x, centre y, avancée, pente x, pente y
-var _fnx := 0
-var _fny := 0
-var _sc := PackedFloat32Array()  # facettes : idem, plus petites et plus douces
-var _snx := 0
-var _sny := 0
+# Blocs du granit, comme dans la nature : deux familles de joints. Bancs horizontaux (lits de décollement)
+# ondulés et d'épaisseur variable ; joints verticaux penchés qui ne traversent que quelques bancs.
+var _bands := PackedFloat32Array()  # par limite de banc : y, amplitude et fréquence lentes, phase, petite ondulation
+var _vj := PackedFloat32Array()     # par joint vertical : x, pente, longueur des séries de bancs, décalage
 var _lit := {}
 var ledge_front := PackedFloat32Array()  # z du bord avant de chaque vire
 
@@ -166,78 +161,154 @@ static func joint_x(k: int, y: float) -> float:
 ## Blocs : une grille déformée (Voronoï) ; chaque bloc a son avancée et son inclinaison, et il est lui-même découpé
 ## en facettes plus douces. Le dévers est plus heurté, la dalle plus lisse.
 func _build_facets() -> void:
-	var r := _cells(FACET, 1.0, 1)
-	_fc = r[0]
-	_fnx = r[1]
-	_fny = r[2]
-	r = _cells(SUBFACET, 0.35, 2)
-	_sc = r[0]
-	_snx = r[1]
-	_sny = r[2]
+	var r := RandomNumberGenerator.new()
+	r.seed = 2027
+	var y := -4.0
+	while y < TOP + 5.0:
+		_bands.append_array([y, r.randf_range(0.03, 0.22), r.randf_range(0.04, 0.12), r.randf() * TAU,
+				r.randf_range(0.0, 0.05), r.randf_range(0.5, 1.2)])
+		if y > 12.0 and y < 17.0:
+			y += r.randf_range(2.0, 3.5)   # dalle : grands pans
+		elif y > 17.0 and y < 22.0:
+			y += r.randf_range(0.6, 1.3)   # dévers : bancs serrés, rebords
+		else:
+			y += r.randf_range(1.0, 3.2)
+	var x := OUT_X0
+	while x < -OUT_X0:
+		_vj.append_array([x, r.randf_range(-0.15, 0.15), float(r.randi_range(1, 4)), float(r.randi_range(0, 3))])
+		x += r.randf_range(1.0, 4.5)
 
 
-const OUT_X0 := -62.0  # la grille des blocs couvre toute la falaise
+const OUT_X0 := -64.0  # les joints couvrent toute la falaise
+const BAND_N := 6
+const VJ_N := 4
 
 
-## Semis des cellules : chaque cellule tirée d'après sa place (pas de couture entre régions).
-func _cells(size: Vector2, amp: float, salt: int) -> Array:
-	var data := PackedFloat32Array()
-	var nx := int((-2.0 * OUT_X0) / size.x) + 2
-	var ny := int((TOP + 5.0) / size.y) + 2
-	for j in ny:
-		for i in nx:
-			var rng := _rng(i, j, salt + 100)
-			var cx := OUT_X0 + (i + rng.randf_range(0.1, 0.9)) * size.x
-			var cy := FGRID0.y + (j + rng.randf_range(0.1, 0.9)) * size.y
-			var a := 0.08
-			if cy > 12.0 and cy < 17.0:
-				a = 0.035
-			elif cy > 17.0 and cy < 22.0:
-				a = 0.13
-			a *= amp
-			data.append_array([cx, cy, rng.randf_range(-a, a), rng.randf_range(-0.12, 0.12) * amp,
-					rng.randf_range(-0.15, 0.3) * amp])
-	return [data, nx, ny]
+func _band_y(k: int, x: float) -> float:
+	var o := k * BAND_N
+	return _bands[o] + _bands[o + 1] * sin(x * _bands[o + 2] + _bands[o + 3]) + _bands[o + 4] * sin(x * _bands[o + 5] + k)
 
 
-## Valeur d'une grille de cellules en (x, y) : [relief, distance au bord (sans unité), index de la cellule].
-## Près du bord, le relief passe d'une cellule à l'autre sur quelques centimètres (arête franche mais sans escalier).
-static func _cell_at(data: PackedFloat32Array, nx: int, ny: int, size: Vector2, x: float, y: float,
-		xa := OUT_X0) -> Vector3:
-	var fi := int(floor((x - xa) / size.x))
-	var fj := int(floor((y - FGRID0.y) / size.y))
-	var d1 := INF
-	var d2 := INF
-	var k1 := 0
-	var k2 := 0
-	for dj in range(-1, 2):
-		var jj := clampi(fj + dj, 0, ny - 1)
-		for di in range(-1, 2):
-			var ii := clampi(fi + di, 0, nx - 1)
-			var k := (jj * nx + ii) * 5
-			var dx := (x - data[k]) / size.x
-			var dy := (y - data[k + 1]) / size.y
-			var d := dx * dx + dy * dy
-			if d < d1:
-				d2 = d1
-				k2 = k1
-				d1 = d
-				k1 = k
-			elif d < d2:
-				d2 = d
-				k2 = k
-	var v1 := data[k1 + 2] + data[k1 + 3] * (x - data[k1]) + data[k1 + 4] * (y - data[k1 + 1])
-	var v2 := data[k2 + 2] + data[k2 + 3] * (x - data[k2]) + data[k2 + 4] * (y - data[k2 + 1])
-	var seam := sqrt(d2) - sqrt(d1)
-	var t := smoothstep(0.0, 0.03 / size.y, seam)
-	return Vector3(lerpf((v1 + v2) * 0.5, v1, t), seam * size.y, k1 / 5)
+## Banc qui contient (x, y) : indice de sa limite basse.
+func _band_at(x: float, y: float) -> int:
+	var n := _bands.size() / BAND_N
+	var lo := 0
+	var hi := n - 1
+	while hi - lo > 1:
+		var m := (lo + hi) / 2
+		if _bands[m * BAND_N] <= y:
+			lo = m
+		else:
+			hi = m
+	var k := lo
+	while k > 0 and _band_y(k, x) > y:
+		k -= 1
+	while k < n - 2 and _band_y(k + 1, x) <= y:
+		k += 1
+	return k
 
 
-## Bloc sous (x, y) : [relief des blocs et facettes, distance au joint du bloc (m), index du bloc].
+## Le joint vertical j coupe-t-il le banc k ? (par séries de quelques bancs, rares dans la dalle)
+func _vj_on(j: int, k: int) -> bool:
+	var o := j * VJ_N
+	var run := int(floor((k + _vj[o + 3]) / _vj[o + 2]))
+	var by := _bands[k * BAND_N]
+	var p := 0.25 if by > 12.0 and by < 17.0 else 0.45
+	return fposmod(sin(j * 12.9898 + run * 78.233) * 43758.5453, 1.0) < p
+
+
+func _vj_x(j: int, y: float) -> float:
+	return _vj[j * VJ_N] + _vj[j * VJ_N + 1] * (y - 15.0)
+
+
+## Bloc qui contient (x, y) : [banc, joint gauche, x gauche, x droit, y bas, y haut].
+func _block_at(x: float, y: float) -> Array:
+	var k := _band_at(x, y)
+	var n := _vj.size() / VJ_N
+	var j := clampi(int((x - OUT_X0) / 2.75), 0, n - 1)
+	while j > 0 and _vj_x(j, y) > x:
+		j -= 1
+	while j < n - 1 and _vj_x(j + 1, y) <= x:
+		j += 1
+	var jl := j
+	while jl > 0 and not _vj_on(jl, k):
+		jl -= 1
+	var jr := mini(j + 1, n - 1)
+	while jr < n - 1 and not _vj_on(jr, k):
+		jr += 1
+	return [k, jl, _vj_x(jl, y), _vj_x(jr, y), _band_y(k, x), _band_y(k + 1, x)]
+
+
+## Avancée d'un bloc : la plupart affleurent presque (simple trait), certains font une vraie marche (rebord) ;
+## léger basculement et dos arrondi (granit usé).
+func _block_v(b: Array, x: float, y: float) -> float:
+	var k: int = b[0]
+	var h := sin(k * 91.7 + float(b[1]) * 47.3) * 43758.5453
+	var r1 := fposmod(h, 1.0)
+	var r2 := fposmod(h * 1.37, 1.0)
+	var r3 := fposmod(h * 2.11, 1.0)
+	var by := (float(b[4]) + float(b[5])) * 0.5
+	var a := 0.06
+	if by > 12.0 and by < 17.0:
+		a = 0.025
+	elif by > 17.0 and by < 22.0:
+		a = 0.12
+	var o := (r1 * 2.0 - 1.0) * a * (1.0 if r2 < 0.3 else 0.2)
+	var cx := (float(b[2]) + float(b[3])) * 0.5
+	var hw := maxf((float(b[3]) - float(b[2])) * 0.5, 0.3)
+	var hh := maxf((float(b[5]) - float(b[4])) * 0.5, 0.3)
+	var u := (x - cx) / hw
+	var v := (y - by) / hh
+	var res := o + (r3 - 0.5) * 0.02 * u + (r2 - 0.35) * 0.03 * v - 0.008 * (u * u + v * v)
+	# petits rebords dans le bloc (rides, écailles) : la roche recule au-dessus d'une ligne sinueuse
+	var nl := mini(int(hh * 2.0 / (0.45 if a < 0.03 else 0.2)) + 1, 16)  # moins dans la dalle
+	for m in nl:
+		var hm := fposmod(h * (3.17 + m * 1.91), 1.0)
+		var hn := fposmod(h * (5.03 + m * 2.37), 1.0)
+		var hp := fposmod(h * (7.41 + m * 0.83), 1.0)
+		if hp < 0.25:
+			continue
+		var lx := cx + (fposmod(h * (9.7 + m * 3.1), 1.0) * 2.0 - 1.0) * hw * 0.8
+		var ly := float(b[4]) + (m + 0.2 + 0.6 * hm) / nl * hh * 2.0 + 0.05 * sin(x * (3.0 + hn * 4.0) + m) \
+				+ (hn - 0.5) * 0.8 * (x - lx)  # écailles courtes et penchées, pas des strates
+		var half := 0.2 + 0.6 * hp
+		var span := clampf((half - absf(x - lx)) / 0.12, 0.0, 1.0)
+		if span > 0.0:
+			res -= (0.016 + 0.025 * hp) * span * smoothstep(ly - 0.01, ly + 0.04, y)  # arrondi : pas de trait d'encre
+	return res
+
+
+## Bloc de granit en (x, y) : (avancée, distance au joint, identifiant du bloc). Les joints sont tracés dans un
+## repère déformé par du bruit (lignes sinueuses, blocs irréguliers) et les bancs plongent un peu. Un joint où les
+## deux blocs affleurent ne se voit presque pas (distance rendue plus grande) ; seules les vraies marches marquent.
 func _facet(x: float, y: float) -> Vector3:
-	var big := _cell_at(_fc, _fnx, _fny, FACET, x, y)
-	var sub := _cell_at(_sc, _snx, _sny, SUBFACET, x, y)
-	return Vector3(big.x + sub.x, big.y, big.z)
+	var wx := x + noise.get_noise_2d(x * 0.18 + 100.0, y * 0.18) * 0.9 + noise.get_noise_2d(x * 0.6, y * 0.6 + 7.0) * 0.2
+	var wy := y + noise.get_noise_2d(x * 0.15, y * 0.15 + 50.0) * 0.8 + noise.get_noise_2d(x * 0.5 + 3.0, y * 0.5) * 0.15 \
+			+ 0.18 * x  # bancs inclinés
+	var b := _block_at(wx, wy)
+	var v := _block_v(b, wx, wy)
+	var dl := wx - float(b[2])
+	var dr := float(b[3]) - wx
+	var db := wy - float(b[4])
+	var dt := float(b[5]) - wy
+	var d := minf(minf(dl, dr), minf(db, dt))
+	if d < 0.08:
+		var q := Vector2(wx, wy)
+		if d == dl:
+			q.x = float(b[2]) - 0.01
+		elif d == dr:
+			q.x = float(b[3]) + 0.01
+		elif d == db:
+			q.y = float(b[4]) - 0.01
+		else:
+			q.y = float(b[5]) + 0.01
+		var vn := _block_v(_block_at(q.x, q.y), wx, wy)
+		if d < 0.03:
+			v = lerpf((v + vn) * 0.5, v, smoothstep(0.0, 0.03, d))
+		var step := absf(v - vn)
+		if step < 0.02:
+			d += (0.02 - step) * 2.5  # joint fermé : à peine visible
+	return Vector3(v, d, float(int(b[0]) * 1000 + int(b[1])))
 
 
 ## Roche nue, sans les prises sculptées : grandes formes, blocs et joints, fissure et diaclases.
@@ -344,7 +415,7 @@ func _gen_holds() -> void:
 	for cx in range(floori(lo), ceili(hi)):  # écailles friables
 		for cy in range(1, 29):
 			var r := _rng(cx, cy, 3)
-			if r.randf() > 0.5:
+			if r.randf() > 0.12:
 				continue
 			var x := cx + r.randf()
 			var y := cy + r.randf()
@@ -382,15 +453,15 @@ func _smooth(x: float, y: float) -> float:
 ## Chance qu'un point de la grille de 40 cm reçoive une prise sculptée.
 func _fill_chance(x: float, y: float) -> float:
 	if absf(x) <= 1.65:
-		return 1.0  # la voie d'origine
-	var p := 0.8
+		return 0.35  # la voie d'origine, un peu plus garnie
+	var p := 0.08  # on se pose partout : peu de prises taillées, la roche fait le reste
 	if y > 12.0 and y < 17.0:
-		p = 0.45  # dalle : moins de prises, de l'adhérence
+		p = 0.04
 	elif y > 17.0 and y < 22.0:
-		p = 0.85  # dévers : prises franches
+		p = 0.15
 	for k in JOINTS.size():
 		if absf(x - joint_x(k, y)) < 0.6:
-			p = 1.0  # le long des diaclases
+			p = 0.3
 	var sm := _smooth(x, y)
 	if sm > 0.18:
 		p *= 0.04
@@ -681,12 +752,8 @@ func _helper(c: float) -> Wall:
 	var w := Wall.new()
 	w.noise = noise
 	w._prof = _prof
-	w._fc = _fc
-	w._fnx = _fnx
-	w._fny = _fny
-	w._sc = _sc
-	w._snx = _snx
-	w._sny = _sny
+	w._bands = _bands
+	w._vj = _vj
 	w._lich = _lich
 	w._state = _state.duplicate(true)
 	w._x0 = c - FX
@@ -1001,8 +1068,8 @@ func _place_hold(i: int) -> void:
 
 ## Couleur d'une prise : teinte de qualité, écaille repérée (rousse et fendue), magnésie sur le dessus.
 func _paint(i: int) -> void:
-	if hold_shape[i] == -2:
-		return  # appui de roche : rien de taillé à peindre
+	if hold_shape[i] == -2 or (hold_shape[i] == -1 and not hold_chalk[i]):
+		return  # bord de bloc ou appui de roche : la roche telle quelle (seule la magnésie se voit)
 	var rr := _reach_of(i)
 	var c := _hx[i]
 	var i0 := maxi(0, int((c.x - rr - _x0) / FSTEP))
