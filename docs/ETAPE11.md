@@ -1,9 +1,9 @@
-# Étape 11 — vrais graphismes (plan A, à valider)
+# Étape 11 — vrais graphismes (plan A, validée)
 
 ## Fait : granit photographié
 - Texture et relief de granit photographiés (Poly Haven, CC0) dans le shader façon Cairn de la paroi.
 
-## Grimpeur : un vrai corps humain
+## Fait : grimpeur avec un vrai corps humain
 - Base : le corps humain de MakeHuman (licence CC0, libre pour un jeu), avec son squelette d'origine
   (colonne, clavicules, bras, avant-bras, mains, cuisses, jambes, pieds, tête).
 - Converti hors du jeu (script Python, Blender si besoin) en un modèle `.glb` allégé d'environ 6 000 sommets.
