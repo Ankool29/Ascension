@@ -61,7 +61,7 @@ func _restart() -> void:
 	climber.reset()
 	_reset_in = -1.0
 	_time = 0.0
-	_walk_at(Vector3(0.6, 0.0, 7.0), 0.0)
+	_walk_at(Vector3(0.0, 0.0, 7.0), 0.0)
 	_focus = walker.B
 
 
@@ -84,7 +84,7 @@ func _start_climb() -> void:
 	walking = false
 	walker.set_process(false)
 	walker.move = Vector2.ZERO
-	climber.reset()
+	climber.reset(walker.pos.x)
 	for c in climber.get_children():
 		c.visible = true
 	climber.set_process(true)
@@ -295,6 +295,8 @@ func _process(delta: float) -> void:
 	if walking:
 		walker.cam_yaw = yaw
 		sticks.climb_ok = walker.can_climb()
+		if walker.pos.z < wall.base_depth(walker.pos.x, 0.5) + 12.0:
+			wall.track(walker.pos.x)  # au pied de la falaise : la fenêtre sculptée se prépare
 		mountain.follow(walker.pos)
 		_alt.text = "Altitude %d m" % roundi(mountain.altitude(walker.pos.y))
 	else:
@@ -308,7 +310,7 @@ func _process(delta: float) -> void:
 	if _top_in > 0.0:
 		_top_in -= delta
 		if _top_in <= 0.0:
-			var x := clampf(climber.B.x, -2.0, 2.0)
+			var x := climber.B.x
 			_walk_at(Vector3(x, 0.0, mountain.zf(x) - 5.0), 0.0)
 	if _msg_t > 0.0:
 		_msg_t -= delta

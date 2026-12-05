@@ -11,14 +11,15 @@ uniform sampler2D color_tex : source_color, filter_linear, repeat_disable;
 uniform vec2 origin;  // coin bas-gauche du couloir (m)
 uniform vec2 extent;  // taille du couloir (m)
 uniform vec2 texel;   // un pixel, en coordonnées de texture
-uniform float cut_y = 1000.0;  // rien au-dessus du plateau du sommet
+uniform float cut_y = 1000.0;
+uniform float edge_fade = 0.0;  // fenêtre sculptée : bords fondus (tramés) dans la paroi derrière  // rien au-dessus du plateau du sommet
 varying vec3 wpos;
 
 void vertex() {
 	vec2 uv = (VERTEX.xy - origin) / extent;
 	VERTEX.z = textureLod(height_tex, uv, 0.0).r;
 	UV = uv;
-	wpos = VERTEX;
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
@@ -27,6 +28,10 @@ void fragment() {
 	float hy1 = texture(height_tex, UV + vec2(0.0, texel.y)).r;
 	float hy0 = texture(height_tex, UV - vec2(0.0, texel.y)).r;
 	if (wpos.y > cut_y) discard;
+	if (edge_fade > 0.0) {
+		float lx = min(UV.x, 1.0 - UV.x) * extent.x;
+		if (smoothstep(0.0, edge_fade, lx) < st_hash(floor(FRAGCOORD.xy))) discard;
+	}
 	vec2 step_m = texel * extent * 2.0;
 	vec2 grad = vec2((hx1 - hx0) / step_m.x, (hy1 - hy0) / step_m.y);
 	vec3 n = normalize(vec3(-grad, 1.0));

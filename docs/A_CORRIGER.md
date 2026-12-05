@@ -27,3 +27,5 @@
   (blocs, joints, lichens via `rock_color`) et le même rendu que le couloir. De très loin, le couloir reste un peu plus marqué.
 - Corrigé : la limite restait visible (couleurs aux sommets, floues) : toute la falaise est maintenant cuite en
   cartes et rendue par le même shader que le couloir.
+- À voir sur téléphone : temps de calcul de la fenêtre (quelques secondes ici sur 2 cœurs) et du chargement.
+- Robot de test : bloqué vers 1,3 m sur la nouvelle paroi (limite connue du robot, la voie centrale reste garnie).

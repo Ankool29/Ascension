@@ -80,9 +80,9 @@ func _blocked(p: Vector3) -> bool:
 	return p.z > wall.flank_depth(p.x, Wall.TOP) - 0.4
 
 
-## Au pied de la paroi, dans le couloir des prises : on peut se mettre à grimper.
+## Au pied de la falaise (partout où elle est grimpable) : on peut se mettre à grimper.
 func can_climb() -> bool:
-	return absf(pos.x) < 2.2 and pos.y < 1.5 and pos.z < wall.depth(pos.x, 0.5) + 2.5
+	return absf(pos.x) < Wall.CLIMB_X + 3.0 and pos.y < 1.5 and pos.z < wall.base_depth(pos.x, 0.5) + 2.5
 
 
 func _ground(p: Vector3) -> Vector3:

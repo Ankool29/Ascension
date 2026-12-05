@@ -57,6 +57,7 @@ var wall: Wall
 var attached: Array[bool] = [false, false, false, false]
 var anchor: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 var hold_id: Array[int] = [NONE, NONE, NONE, NONE]
+var _wall_v := -1
 var end_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 var fatigue: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var load: Array[float] = [0.0, 0.0, 0.0, 0.0]
@@ -352,7 +353,10 @@ func stick_end(i: int) -> void:
 	stick[i] = Vector2.ZERO
 
 
-func reset() -> void:
+## Départ au pied de la paroi, à l'abscisse x (la fenêtre sculptée s'y place d'abord).
+func reset(x := 0.0) -> void:
+	wall.recenter_now(x)
+	_wall_v = wall.version
 	falling = false
 	won = false
 	_t = 0.0
@@ -363,7 +367,7 @@ func reset() -> void:
 	_place_t = 0.0
 	_place_limb = -1
 	rope.clear()
-	rope.start = Vector3(0.0, 0.05, wall.depth(0.0, 0.0) + 1.2)
+	rope.start = Vector3(x, 0.05, wall.depth(x, 0.0) + 1.2)
 	_jete = 0.0
 	body_active = false
 	body_stick = Vector2.ZERO
@@ -375,14 +379,21 @@ func reset() -> void:
 		_bottom[i] = 0.0
 		_jam_t[i] = 0.0
 		_unjam[i] = 0.0
-	_attach(LH, wall.nearest_hold(-0.3, 1.8))
-	_attach(RH, wall.nearest_hold(0.32, 1.9))
+	hold_id[LH] = NONE
+	hold_id[RH] = NONE
+	attached[LH] = false
+	attached[RH] = false
+	_attach(LH, wall.nearest_hold(x - 0.3, 1.8))
+	_attach(RH, wall.nearest_hold(x + 0.32, 1.9))
 	for i in [LF, RF]:
-		var x: float = SIDE[i] * 0.15
-		anchor[i] = Vector3(x, 0.03, wall.depth(x, 0.0) + 0.14)
+		var fx: float = x + SIDE[i] * 0.15
+		anchor[i] = Vector3(fx, 0.03, wall.depth(fx, 0.0) + 0.14)
 		attached[i] = true
 		hold_id[i] = GROUND
-	B = Vector3(0.0, 1.05, wall.smooth_depth(0.0, 1.05) + BODY_GAP)
+	for i in [LH, RH]:  # pas de prise à portée : la main pend
+		if not attached[i]:
+			anchor[i] = Vector3(x + SIDE[i] * 0.3, 0.95, wall.depth(x, 0.95) + 0.3)
+	B = Vector3(x, 1.05, wall.smooth_depth(x, 1.05) + BODY_GAP)
 	U = Vector3.UP
 	for i in 4:
 		end_pos[i] = anchor[i]
@@ -481,6 +492,14 @@ func _standing() -> bool:
 
 func _process(delta: float) -> void:
 	_t += delta
+	wall.track(B.x)
+	if wall.version != _wall_v:  # la fenêtre a bougé : retrouver les prises tenues
+		_wall_v = wall.version
+		for i in 4:
+			if attached[i] and hold_id[i] >= 0:
+				hold_id[i] = wall.find_at(anchor[i])
+				if hold_id[i] < 0:
+					hold_id[i] = VIRE  # appui gardé (rare : prise en bord de fenêtre)
 	if falling:
 		_ragdoll(delta)
 		return

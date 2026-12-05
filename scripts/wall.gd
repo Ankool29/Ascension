@@ -16,7 +16,8 @@ const FACET := Vector2(2.1, 1.0)   # grands blocs, plus larges que hauts
 const SUBFACET := Vector2(0.75, 0.42)  # facettes qui découpent chaque bloc
 const FGRID0 := Vector2(-4.5, -2.5)  # coin de la grille des blocs
 const CELL := 0.5     # grille de recherche des prises
-const FX := 3.0       # demi-largeur du couloir sculpté
+const FX := 4.0       # demi-largeur de la fenêtre sculptée (elle suit le grimpeur)
+const CLIMB_X := 26.0 # centre de la fenêtre : jusqu'à ±26 m (falaise grimpable sur ±30 m)
 const FSTEP := 0.025  # maille de la carte de hauteur du couloir
 const FY0 := -1.0
 const CHUNK_ROWS := 100
@@ -34,7 +35,8 @@ enum { S_BAC, S_ARETE, S_ECAILLE, S_REGLETTE, S_CRISTAL, S_PINCEE }
 const SHAPE := [Vector4(0.11, 0.22, 0.22, 0.035), Vector4(0.06, 0.16, 0.12, 0.025), Vector4(0.04, 0.16, 0.13, 0.015),
 		Vector4(0.03, 0.13, 0.06, 0.02), Vector4(0.028, 0.035, 0.035, 0.0), Vector4(0.045, 0.025, 0.12, 0.0)]
 ## Vires : terrasses naturelles (x du centre, hauteur du dessus, largeur).
-const LEDGES := [Vector3(0.2, 11.7, 3.0), Vector3(-0.3, 21.8, 2.6)]
+const LEDGES := [Vector3(0.2, 11.7, 3.0), Vector3(-0.3, 21.8, 2.6), Vector3(-9.5, 7.5, 3.5), Vector3(10.5, 13.6, 3.0),
+		Vector3(-15.0, 18.5, 3.0), Vector3(17.0, 24.2, 3.5), Vector3(-21.0, 12.0, 3.0)]  # x, y, largeur
 const LEDGE_DEPTH := 0.35
 ## Diaclases : grandes fractures presque verticales (x à y = 0, pente dx/dy).
 const JOINTS := [Vector2(-1.7, 0.03), Vector2(1.9, -0.05)]
@@ -69,6 +71,8 @@ var _lit := {}
 var ledge_front := PackedFloat32Array()  # z du bord avant de chaque vire
 
 # carte de hauteur et de couleur du couloir
+var _x0 := -FX  # bord gauche de la fenêtre sculptée
+var version := 0  # change quand la fenêtre se déplace (les indices de prises changent)
 var _w := 0
 var _hh := 0
 var _h := PackedFloat32Array()
@@ -88,7 +92,9 @@ func _ready() -> void:
 	noise.fractal_octaves = 3
 	_build_profile()
 	_build_facets()
+	_build_ledges()
 	_bake()
+	_make_textures()
 	_build_coarse()
 	_build_fine()
 	_build_rings()
@@ -159,34 +165,28 @@ static func joint_x(k: int, y: float) -> float:
 ## Blocs : une grille déformée (Voronoï) ; chaque bloc a son avancée et son inclinaison, et il est lui-même découpé
 ## en facettes plus douces. Le dévers est plus heurté, la dalle plus lisse.
 func _build_facets() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 77
-	var r := _cells(FACET, rng, 1.0)
+	var r := _cells(FACET, 1.0, 1)
 	_fc = r[0]
 	_fnx = r[1]
 	_fny = r[2]
-	r = _cells(SUBFACET, rng, 0.35)
+	r = _cells(SUBFACET, 0.35, 2)
 	_sc = r[0]
 	_snx = r[1]
 	_sny = r[2]
-	# au-delà de ±11 m (flancs) : autre semis, assez large pour toute la falaise
-	rng.seed = 78
-	_ofc = _cells(FACET, rng, 1.0, OUT_X0, -OUT_X0)
-	_osc = _cells(SUBFACET, rng, 0.35, OUT_X0, -OUT_X0)
 
 
-const OUT_X0 := -62.0
-var _ofc: Array
-var _osc: Array
+const OUT_X0 := -62.0  # la grille des blocs couvre toute la falaise
 
 
-func _cells(size: Vector2, rng: RandomNumberGenerator, amp: float, xa := X_MIN - 5.0, xb := X_MAX + 5.0) -> Array:
+## Semis des cellules : chaque cellule tirée d'après sa place (pas de couture entre régions).
+func _cells(size: Vector2, amp: float, salt: int) -> Array:
 	var data := PackedFloat32Array()
-	var nx := int((xb - xa) / size.x) + 2
+	var nx := int((-2.0 * OUT_X0) / size.x) + 2
 	var ny := int((TOP + 5.0) / size.y) + 2
 	for j in ny:
 		for i in nx:
-			var cx := xa + (i + rng.randf_range(0.1, 0.9)) * size.x
+			var rng := _rng(i, j, salt + 100)
+			var cx := OUT_X0 + (i + rng.randf_range(0.1, 0.9)) * size.x
 			var cy := FGRID0.y + (j + rng.randf_range(0.1, 0.9)) * size.y
 			var a := 0.08
 			if cy > 12.0 and cy < 17.0:
@@ -202,7 +202,7 @@ func _cells(size: Vector2, rng: RandomNumberGenerator, amp: float, xa := X_MIN -
 ## Valeur d'une grille de cellules en (x, y) : [relief, distance au bord (sans unité), index de la cellule].
 ## Près du bord, le relief passe d'une cellule à l'autre sur quelques centimètres (arête franche mais sans escalier).
 static func _cell_at(data: PackedFloat32Array, nx: int, ny: int, size: Vector2, x: float, y: float,
-		xa := X_MIN - 5.0) -> Vector3:
+		xa := OUT_X0) -> Vector3:
 	var fi := int(floor((x - xa) / size.x))
 	var fj := int(floor((y - FGRID0.y) / size.y))
 	var d1 := INF
@@ -234,10 +234,6 @@ static func _cell_at(data: PackedFloat32Array, nx: int, ny: int, size: Vector2, 
 
 ## Bloc sous (x, y) : [relief des blocs et facettes, distance au joint du bloc (m), index du bloc].
 func _facet(x: float, y: float) -> Vector3:
-	if absf(x) > 11.0:
-		var ob := _cell_at(_ofc[0], _ofc[1], _ofc[2], FACET, x, y, OUT_X0)
-		var os := _cell_at(_osc[0], _osc[1], _osc[2], SUBFACET, x, y, OUT_X0)
-		return Vector3(ob.x + os.x, ob.y, ob.z + 100000.0)
 	var big := _cell_at(_fc, _fnx, _fny, FACET, x, y)
 	var sub := _cell_at(_sc, _snx, _sny, SUBFACET, x, y)
 	return Vector3(big.x + sub.x, big.y, big.z)
@@ -251,6 +247,9 @@ func base_depth(x: float, y: float) -> float:
 func _base_from(x: float, y: float, f: Vector3) -> float:
 	y = clampf(y, -2.0, TOP)
 	var d := _profile(y) + 0.3 * sin(x * 0.45 + y * 0.17) + noise.get_noise_2d(x, y) * 0.07 + f.x
+	var e := maxf(absf(x) - X_MAX, 0.0)  # hors des ±8 m, la paroi tourne vers l'arrière en flancs
+	if e > 0.0:
+		d += -0.012 * e * e - 0.3 * e + noise.get_noise_2d(x * 0.25, y * 0.25) * 1.8 * minf(e / 6.0, 1.0)
 	if f.y < 0.025:  # joint entre deux blocs
 		d -= 0.025 * (1.0 - f.y / 0.025)
 	if in_crack(y):
@@ -265,7 +264,7 @@ func _base_from(x: float, y: float, f: Vector3) -> float:
 
 ## Surface réelle (prises comprises) : la carte de hauteur dans le couloir, la roche nue ailleurs.
 func depth(x: float, y: float) -> float:
-	var fx := (x + FX) / FSTEP
+	var fx := (x - _x0) / FSTEP
 	var fy := (y - FY0) / FSTEP
 	if fx < 0.0 or fx >= _w - 1 or fy < 0.0 or fy >= _hh - 1 or _h.is_empty():
 		return base_depth(x, y)
@@ -314,42 +313,88 @@ func big_normal(y: float) -> Vector3:
 
 # --- Prises ---
 
-## Prises : d'abord celles que la roche offre (bords de blocs qui avancent), puis les prises sculptées :
-## départ, sommet, bacs de repos, écailles friables, et de quoi combler les passages sans prise.
+## Prises de la fenêtre : celles que la roche offre (bords de blocs), puis les prises sculptées : départ, sommet,
+## bacs de repos, écailles friables, et de quoi combler. Tout est tiré d'après l'endroit (même prise au même endroit
+## quelle que soit la fenêtre). La difficulté vient de la roche : dalle pauvre, dévers franc, pans lisses presque vides.
 func _gen_holds() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2026
-	_detect_natural(rng)
+	var lo := _x0 + 0.15
+	var hi := _x0 + 2.0 * FX - 0.15
+	_detect_natural()
 	var fixed: Array[Vector2] = [Vector2(-0.3, 1.8), Vector2(0.32, 1.9), Vector2(-0.25, 1.15),
 			Vector2(0.3, 0.65), Vector2(-0.32, 0.55), Vector2(0.05, 1.4), Vector2(-0.05, 2.45)]
 	for p in fixed:
-		_add_hold(p.x, p.y, BONNE, 1.1, rng)
-	for k in 7:
-		_add_hold(-1.35 + k * 0.45, 29.65, BONNE, 1.2, rng)
-	for p: Vector2 in [Vector2(-0.5, 8.6), Vector2(0.4, 15.2), Vector2(-0.2, 18.7), Vector2(0.45, 20.3),
-			Vector2(0.95, 25.0)]:  # un bac de repos par section dure
-		_add_hold(p.x, p.y, BAC, 1.0, rng)
-	# écailles friables, posées sur la roche
-	var y := 1.0
-	while y < 29.0:
-		var x := rng.randf_range(-2.2, 2.2)
-		if _free(x, y, 0.3) and not _in_ledge(x, y):
-			_add_hold(x, y, FRIABLE, rng.randf_range(0.9, 1.15), rng)
-		y += rng.randf_range(0.5, 1.3)
-	# combler : chaque case de 40 cm du couloir central doit avoir une prise à moins de 50 cm
-	y = 0.4
-	while y < 29.3:
-		var x := -1.6
-		while x <= 1.6:
-			var px := x + rng.randf_range(-0.12, 0.12)
-			var py := y + rng.randf_range(-0.1, 0.1)
+		if p.x > lo and p.x < hi:
+			_add_hold(p.x, p.y, BONNE, 1.1)
+	for k in range(ceili(lo / 0.45), floori(hi / 0.45) + 1):  # sortie au sommet, partout
+		_add_hold(k * 0.45, 29.65, BONNE, 1.2)
+	var rest := [8.6, 15.2, 18.7, 20.3, 25.0]
+	for c in range(floori(lo / 4.0), ceili(hi / 4.0) + 1):  # un bac de repos par section et par colonne de 4 m
+		for si in rest.size():
+			var r := _rng(c, si, 1)
+			var x := -0.5 + c * 4.0 + r.randf_range(-1.5, 1.5)
+			var y: float = rest[si] + r.randf_range(-0.5, 0.5)
+			if c == 0:
+				x = [-0.5, 0.4, -0.2, 0.45, 0.95][si]
+				y = rest[si]
+			elif r.randf() > 0.6 or _smooth(x, y) > 0.18:
+				continue
+			if x > lo and x < hi and _free(x, y, 0.3):
+				_add_hold(x, y, BAC, 1.0)
+	for cx in range(floori(lo), ceili(hi)):  # écailles friables
+		for cy in range(1, 29):
+			var r := _rng(cx, cy, 3)
+			if r.randf() > 0.5:
+				continue
+			var x := cx + r.randf()
+			var y := cy + r.randf()
+			if x > lo and x < hi and _free(x, y, 0.3) and not _in_ledge(x, y):
+				_add_hold(x, y, FRIABLE, r.randf_range(0.9, 1.15))
+	for k in range(ceili(lo / 0.4), floori(hi / 0.4) + 1):  # combler selon la roche
+		for m in 73:
+			var r := _rng(k, m, 5)
+			var px := k * 0.4 + r.randf_range(-0.12, 0.12)
+			var py := 0.4 + m * 0.4 + r.randf_range(-0.1, 0.1)
+			if r.randf() > _fill_chance(px, py) or px < lo or px > hi:
+				continue
 			if _free(px, py, 0.5) and not _in_ledge(px, py) and not (in_crack(py) and absf(px - crack_x(py)) < 0.3):
-				var q := BONNE if rng.randf() < 0.6 else MOYENNE
+				var q := BONNE if r.randf() < 0.6 else MOYENNE
 				if py > 17.0 and py < 22.0:
 					q = BONNE
-				_add_hold(px, py, q, rng.randf_range(0.9, 1.15), rng)
-			x += 0.4
-		y += 0.4
+				_add_hold(px, py, q, r.randf_range(0.9, 1.15))
+
+
+## Tirage fixé par l'endroit.
+static func _rng(a: int, b: int, salt: int) -> RandomNumberGenerator:
+	var r := RandomNumberGenerator.new()
+	r.seed = hash(Vector3i(a, b, salt))
+	return r
+
+
+## Grands pans lisses : presque sans prise (passages très durs ou impossibles sans détour).
+func _smooth(x: float, y: float) -> float:
+	if absf(x) < 2.0:
+		return 0.0  # la voie d'origine reste grimpable
+	return noise.get_noise_2d(x * 0.12 + 40.0, y * 0.12)
+
+
+## Chance qu'un point de la grille de 40 cm reçoive une prise sculptée.
+func _fill_chance(x: float, y: float) -> float:
+	if absf(x) <= 1.65:
+		return 1.0  # la voie d'origine
+	var p := 0.5
+	if y > 12.0 and y < 17.0:
+		p = 0.22  # dalle : surtout de l'adhérence
+	elif y > 17.0 and y < 22.0:
+		p = 0.6   # dévers : prises franches
+	for k in JOINTS.size():
+		if absf(x - joint_x(k, y)) < 0.6:
+			p = maxf(p, 0.85)  # le long des diaclases
+	var sm := _smooth(x, y)
+	if sm > 0.18:
+		p *= 0.04
+	elif sm > 0.08:
+		p *= 0.4
+	return p * clampf(1.0 - maxf(absf(x) - X_MAX, 0.0) / 30.0, 0.4, 1.0)
 
 
 ## Aucune prise à moins de r de (x, y).
@@ -396,10 +441,10 @@ func _in_ledge(x: float, y: float) -> bool:
 
 ## Prises de la roche : là où la surface recule nettement en montant (le dessus d'un bloc qui avance).
 ## La qualité vient de la profondeur de la marche.
-func _detect_natural(rng: RandomNumberGenerator) -> void:
+func _detect_natural() -> void:
 	var cand: Array = []
-	var i0 := int((-2.6 + FX) / FSTEP)
-	var i1 := int((2.6 + FX) / FSTEP)
+	var i0 := 8
+	var i1 := _w - 8
 	for j in range(3, _hh - 4):
 		var y := FY0 + j * FSTEP
 		if y < 0.3 or y > 29.4:
@@ -415,15 +460,15 @@ func _detect_natural(rng: RandomNumberGenerator) -> void:
 			if _h[a - _w - 3] - _h[a + 2 * _w - 3] < 0.012 or _h[a - _w + 3] - _h[a + 2 * _w + 3] < 0.012:
 				continue
 			cand.append([drop, i, j])
-	cand.sort_custom(func(p: Array, q: Array) -> bool: return p[0] > q[0])
+	cand.sort_custom(func(p: Array, q: Array) -> bool: return p[0] > q[0] if p[0] != q[0] else p[2] * 100000 + p[1] < q[2] * 100000 + q[1])
 	for c: Array in cand:
-		var x := -FX + int(c[1]) * FSTEP
+		var x := _x0 + int(c[1]) * FSTEP
 		var y := FY0 + (int(c[2]) + 0.5) * FSTEP
-		if _in_ledge(x, y) or not _free(x, y, 0.26):
+		if _in_ledge(x, y) or not _free(x, y, 0.26) or _smooth(x, y) > 0.18:
 			continue
 		var drop: float = c[0]
 		var q := BAC if drop > 0.11 else (BONNE if drop > 0.05 else MOYENNE)
-		_add_hold(x, y, q, 1.0, rng, true)
+		_add_hold(x, y, q, 1.0, true)
 
 
 ## Forme des prises sculptées : bac = grosse arête, bonne = arête, moyenne = réglette, friable = écaille.
@@ -439,7 +484,8 @@ static func _shape_for(q: int) -> int:
 
 
 ## natural : prise offerte par la roche (rien à sculpter, forme -1).
-func _add_hold(x: float, y: float, q: int, s: float, rng: RandomNumberGenerator, natural := false) -> void:
+func _add_hold(x: float, y: float, q: int, s: float, natural := false) -> void:
+	var rng := _rng(roundi(x * 40.0), roundi(y * 40.0), 7)
 	var shape := -1 if natural else _shape_for(q)
 	var i := hold_pos.size()
 	_hx.append(Vector2(x, y))
@@ -447,9 +493,10 @@ func _add_hold(x: float, y: float, q: int, s: float, rng: RandomNumberGenerator,
 	_rot.append(0.0 if natural else rng.randf_range(-0.12, 0.12))
 	hold_shape.append(shape)
 	hold_q.append(q)
-	hold_alive.append(true)
-	hold_known.append(false)
-	hold_chalk.append(false)
+	var st: Array = _state.get(Vector2i(roundi(x * 20.0), roundi(y * 20.0)), [true, false, false])
+	hold_alive.append(st[0])
+	hold_known.append(st[1])
+	hold_chalk.append(st[2])
 	hold_stress.append(0.0)
 	hold_break.append(rng.randf_range(2.5, 6.0))
 	hold_pos.append(Vector3.ZERO)  # placé après la sculpture
@@ -524,17 +571,27 @@ func _bake() -> void:
 	_bands_h.clear()
 	_bands_c.clear()
 	for l: Vector3 in LEDGES:  # vires
-		var front := -99.0
-		var x := l.x - l.z * 0.5
-		while x <= l.x + l.z * 0.5:
-			front = maxf(front, base_depth(x, l.y))
-			x += 0.1
-		ledge_front.append(front + LEDGE_DEPTH)
+		if l.x + l.z * 0.5 < _x0 or l.x - l.z * 0.5 > _x0 + 2.0 * FX:
+			continue
 		_apply_region(Rect2(l.x - l.z * 0.5, l.y - 0.55, l.z, 0.62), func(px: float, py: float) -> float:
 			return _ledge_stamp(l, px, py))
+	hold_pos = PackedVector3Array()
+	hold_n = PackedVector3Array()
+	hold_q = PackedInt32Array()
+	hold_alive = []
+	hold_known = []
+	hold_chalk = []
+	hold_shape = PackedInt32Array()
+	hold_stress = PackedFloat32Array()
+	hold_break = PackedFloat32Array()
+	_hx = PackedVector2Array()
+	_size = PackedFloat32Array()
+	_rot = PackedFloat32Array()
+	_grid = {}
 	_gen_holds()
 	for i in hold_pos.size():
-		_apply_hold(i, 1.0)
+		if hold_alive[i]:
+			_apply_hold(i, 1.0)
 	_patina()
 	_soften()
 	_col = _cbase.duplicate()
@@ -543,9 +600,158 @@ func _bake() -> void:
 		_paint(i)
 	_himg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RF, _h.to_byte_array())
 	_himg.convert(Image.FORMAT_RH)
-	_htex = ImageTexture.create_from_image(_himg)
 	_cimg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RGBA8, _col)
+
+
+func _make_textures() -> void:
+	_htex = ImageTexture.create_from_image(_himg)
 	_ctex = ImageTexture.create_from_image(_cimg)
+
+
+## Bord avant de chaque vire (une fois pour toutes, sur la roche nue).
+func _build_ledges() -> void:
+	for l: Vector3 in LEDGES:
+		var front := -99.0
+		var x := l.x - l.z * 0.5
+		while x <= l.x + l.z * 0.5:
+			front = maxf(front, base_depth(x, l.y))
+			x += 0.1
+		ledge_front.append(front + LEDGE_DEPTH)
+
+
+# --- Fenêtre sculptée qui suit le grimpeur ---
+
+var _state := {}  # Vector2i (position à 5 cm) -> [vivante, friable repérée, magnésie] : gardé hors de la fenêtre
+var _job: Thread
+var _next: Wall
+var _fine_root: Node3D
+
+
+func center() -> float:
+	return _x0 + FX
+
+
+static func _center_for(x: float) -> float:
+	return clampf(roundf(x * 2.0) * 0.5, -CLIMB_X, CLIMB_X)
+
+
+func _key(i: int) -> Vector2i:
+	return Vector2i(roundi(_hx[i].x * 20.0), roundi(_hx[i].y * 20.0))
+
+
+func _save_state(i: int) -> void:
+	_state[_key(i)] = [hold_alive[i], hold_known[i], hold_chalk[i]]
+
+
+## Appelé à chaque image par le grimpeur : quand il s'éloigne du centre, la fenêtre suivante se calcule en
+## arrière-plan, puis remplace l'actuelle (les prises communes sont les mêmes, aux mêmes endroits).
+func track(x: float) -> void:
+	if _job != null:
+		if not _job.is_alive():
+			_job.wait_to_finish()
+			_job = null
+			_adopt(_next)
+			_next = null
+		return
+	var c := _center_for(x)
+	if absf(c - center()) > 1.5:
+		_next = _helper(c)
+		_job = Thread.new()
+		_job.start(_next._bake)
+
+
+## Fenêtre centrée tout de suite sur x (départ d'une escalade).
+func recenter_now(x: float) -> void:
+	if _job != null:
+		_job.wait_to_finish()
+		_job = null
+		_next.free()
+		_next = null
+	var c := _center_for(x)
+	if absf(c - center()) < 1.0:
+		return
+	var w := _helper(c)
+	w._bake()
+	_adopt(w)
+
+
+func _helper(c: float) -> Wall:
+	var w := Wall.new()
+	w.noise = noise
+	w._prof = _prof
+	w._fc = _fc
+	w._fnx = _fnx
+	w._fny = _fny
+	w._sc = _sc
+	w._snx = _snx
+	w._sny = _sny
+	w._lich = _lich
+	w._state = _state.duplicate(true)
+	w._x0 = c - FX
+	return w
+
+
+func _adopt(w: Wall) -> void:
+	_x0 = w._x0
+	_w = w._w
+	_hh = w._hh
+	_h = w._h
+	_cbase = w._cbase
+	_col = w._col
+	_himg = w._himg
+	_cimg = w._cimg
+	hold_pos = w.hold_pos
+	hold_n = w.hold_n
+	hold_q = w.hold_q
+	hold_alive = w.hold_alive
+	hold_known = w.hold_known
+	hold_chalk = w.hold_chalk
+	hold_shape = w.hold_shape
+	hold_stress = w.hold_stress
+	hold_break = w.hold_break
+	_hx = w._hx
+	_size = w._size
+	_rot = w._rot
+	_grid = w._grid
+	w.free()
+	# ce qui a changé pendant le calcul (prise cassée, repérée, magnésie) : on le reporte
+	var dirty := false
+	for i in hold_pos.size():
+		var st: Array = _state.get(_key(i), [true, false, false])
+		if st[0] != hold_alive[i] or st[1] != hold_known[i] or st[2] != hold_chalk[i]:
+			if not st[0] and hold_alive[i]:
+				_apply_hold(i, -1.0)
+			hold_alive[i] = st[0]
+			hold_known[i] = st[1]
+			hold_chalk[i] = st[2]
+			_paint(i)
+			dirty = true
+	if dirty:
+		_himg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RF, _h.to_byte_array())
+		_himg.convert(Image.FORMAT_RH)
+		_cimg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RGBA8, _col)
+	_htex.update(_himg)
+	_ctex.update(_cimg)
+	_fine_root.position.x = center()
+	set_lit({})
+	version += 1
+
+
+## Prise à cet endroit (à 3 cm près), ou -1 : retrouver une prise tenue quand la fenêtre change.
+func find_at(p: Vector3) -> int:
+	var best := -1
+	var bd := 0.03
+	for i in holds_in(p, 0.1):
+		var d := hold_pos[i].distance_to(p)
+		if d < bd:
+			bd = d
+			best = i
+	return best
+
+
+func _exit_tree() -> void:
+	if _job != null:
+		_job.wait_to_finish()
 
 
 const LICHEN := [Color(0.6, 0.63, 0.45), Color(0.55, 0.6, 0.56), Color(0.7, 0.57, 0.42)]  # tons sourds
@@ -570,7 +776,7 @@ func _patina() -> void:
 	for i in hold_pos.size():
 		var c := _hx[i]
 		for j in range(maxi(0, int((c.y - 0.2 - FY0) / FSTEP)), mini(_hh, int((c.y + 0.1 - FY0) / FSTEP) + 1)):
-			for k in range(maxi(0, int((c.x - 0.22 + FX) / FSTEP)), mini(_w, int((c.x + 0.22 + FX) / FSTEP) + 1)):
+			for k in range(maxi(0, int((c.x - 0.22 - _x0) / FSTEP)), mini(_w, int((c.x + 0.22 - _x0) / FSTEP) + 1)):
 				_clean[j * _w + k] = 1
 	var bands := 32
 	_bands_c.resize(bands)
@@ -592,7 +798,7 @@ func _patina_band(b: int, bands: int) -> void:
 	var j1 := _hh * (b + 1) / bands
 	var cc := _cbase.slice(j0 * _w * 4, j1 * _w * 4)
 	for i in range(2, _w - 2):
-		var x := -FX + i * FSTEP
+		var x := _x0 + i * FSTEP
 		# coulées : on remonte la colonne pour trouver le dernier rebord au-dessus (jusqu'à 80 cm)
 		var since := 99.0
 		var strength := 0.0
@@ -656,7 +862,7 @@ func _bake_band(b: int, bands: int) -> void:
 	for j in range(j0, j1):
 		var y := FY0 + j * FSTEP
 		for i in _w:
-			var x := -FX + i * FSTEP
+			var x := _x0 + i * FSTEP
 			var f := _facet(x, y)
 			var a := (j - j0) * _w + i
 			hh[a] = _base_from(x, y, f)
@@ -683,14 +889,14 @@ func _bake_band(b: int, bands: int) -> void:
 
 ## Ajoute f(x, y) à la carte de hauteur sur un rectangle (m).
 func _apply_region(r: Rect2, f: Callable) -> void:
-	var i0 := maxi(0, int((r.position.x + FX) / FSTEP))
-	var i1 := mini(_w - 1, int(ceil((r.end.x + FX) / FSTEP)))
+	var i0 := maxi(0, int((r.position.x - _x0) / FSTEP))
+	var i1 := mini(_w - 1, int(ceil((r.end.x - _x0) / FSTEP)))
 	var j0 := maxi(0, int((r.position.y - FY0) / FSTEP))
 	var j1 := mini(_hh - 1, int(ceil((r.end.y - FY0) / FSTEP)))
 	for j in range(j0, j1 + 1):
 		var y := FY0 + j * FSTEP
 		for i in range(i0, i1 + 1):
-			_h[j * _w + i] += f.call(-FX + i * FSTEP, y)
+			_h[j * _w + i] += f.call(_x0 + i * FSTEP, y)
 
 
 ## Sculpte (sign = 1) ou efface (sign = -1) la prise i.
@@ -725,8 +931,8 @@ func _place_hold(i: int) -> void:
 func _paint(i: int) -> void:
 	var rr := _reach_of(i)
 	var c := _hx[i]
-	var i0 := maxi(0, int((c.x - rr + FX) / FSTEP))
-	var i1 := mini(_w - 1, int(ceil((c.x + rr + FX) / FSTEP)))
+	var i0 := maxi(0, int((c.x - rr - _x0) / FSTEP))
+	var i1 := mini(_w - 1, int(ceil((c.x + rr - _x0) / FSTEP)))
 	var j0 := maxi(0, int((c.y - rr - FY0) / FSTEP))
 	var j1 := mini(_hh - 1, int(ceil((c.y + rr - FY0) / FSTEP)))
 	var a: float = (SHAPE[maxi(hold_shape[i], 0)] as Vector4).x * _size[i]
@@ -736,7 +942,7 @@ func _paint(i: int) -> void:
 	for j in range(j0, j1 + 1):
 		var y := FY0 + j * FSTEP
 		for k in range(i0, i1 + 1):
-			var x := -FX + k * FSTEP
+			var x := _x0 + k * FSTEP
 			var o := (j * _w + k) * 4
 			var s := _stamp(i, x, y) / a if hold_alive[i] else 0.0
 			if hold_shape[i] < 0:  # bord de bloc : bande sous le bord
@@ -776,13 +982,13 @@ var _lich: FastNoiseLite
 ## Couleur du granit hors du couloir, même recette que la carte de couleur du couloir (nuance par bloc, joints,
 ## diaclases, fissure, lichens), pour que toute la paroi ait le même dessin. fx : x des blocs (flancs : bord répété).
 ## Les traits (joints des blocs, diaclases) ont au moins la largeur d'un texel (st).
-func rock_color(x: float, y: float, fx: float, st := 0.025) -> Color:
+func rock_color(x: float, y: float, fx: float, st := 0.025, fc := Vector3.INF) -> Color:
 	if _lich == null:
 		_lich = FastNoiseLite.new()
 		_lich.seed = 11
 		_lich.frequency = 0.8
 		_lich.fractal_octaves = 3
-	var f := _facet(fx, y)
+	var f := _facet(fx, y) if fc == Vector3.INF else fc
 	var hsh := fposmod(sin(f.z * 12.9898) * 43758.5453, 1.0)
 	var g := 0.94 + 0.12 * hsh
 	if f.y < maxf(0.02, st * 0.6):
@@ -805,8 +1011,8 @@ func rock_color(x: float, y: float, fx: float, st := 0.025) -> Color:
 ## en bandes de chaque côté : fines (5 cm) jusqu'à 14 m, plus grossières (12 cm) sur les flancs qui tournent.
 func _build_coarse() -> void:
 	rock_color(0.0, 0.0, 0.0)  # prépare le bruit des lichens avant les fils de calcul
+	_build_strip(-STRIP_IN, STRIP_IN, 1.0, 0.05, 0.1)
 	for side in [-1.0, 1.0]:
-		_build_strip(FX - 0.2, STRIP_IN, side, 0.05, 0.1)
 		_build_strip(STRIP_IN - 0.3, STRIP_OUT, side, 0.12, 0.25)
 	_build_summit()
 
@@ -816,13 +1022,13 @@ const STRIP_OUT := 56.0
 const STRIP_Y0 := -2.0
 
 
-## Hors des ±8 m, la paroi tourne vers l'arrière en flancs de montagne (le couloir devient une proue).
+## Roche nue (les flancs tournent déjà dans base_depth).
 func flank_depth(x: float, y: float) -> float:
-	var e := maxf(absf(x) - X_MAX, 0.0)
-	return base_depth(x, y) - 0.012 * e * e - 0.3 * e + noise.get_noise_2d(x * 0.25, y * 0.25) * 1.8 * minf(e / 6.0, 1.0)
+	return base_depth(x, y)
 
 
-## Une bande de paroi de |x| = a à |x| = b du côté donné : cartes cuites en parallèle, grille déplacée par le shader.
+## Une bande de paroi de |x| = a à |x| = b du côté donné (a négatif : bande centrale), 2 cm en retrait de la fenêtre
+## sculptée qui passe devant : cartes cuites en parallèle, grille déplacée par le shader.
 func _build_strip(a: float, b: float, side: float, st: float, vst: float) -> void:
 	var x0: float = a if side > 0.0 else -b
 	var w := int(ceil((b - a) / st)) + 1
@@ -838,8 +1044,13 @@ func _build_strip(a: float, b: float, side: float, st: float, vst: float) -> voi
 			for i in w:
 				var x := x0 + i * st
 				var o := j * w + i
-				hs[o] = flank_depth(x, minf(y, TOP)) - (0.03 if absf(x) < FX else 0.0)
-				var c := rock_color(x, y, x, st)
+				var f := _facet(x, minf(y, TOP))
+				var d := _base_from(x, minf(y, TOP), f) - 0.02
+				for l: Vector3 in LEDGES:
+					if absf(x - l.x) < l.z * 0.5 and y > l.y - 0.6 and y < l.y + 0.1:
+						d += _ledge_stamp(l, x, y)
+				hs[o] = d
+				var c := rock_color(x, y, x, st, f)
 				cs[o * 4] = int(clampf(c.r, 0.0, 1.0) * 255.0)
 				cs[o * 4 + 1] = int(clampf(c.g, 0.0, 1.0) * 255.0)
 				cs[o * 4 + 2] = int(clampf(c.b, 0.0, 1.0) * 255.0)
@@ -950,6 +1161,10 @@ func _build_fine() -> void:
 	_rock_mat.set_shader_parameter("extent", Vector2((_w - 1) * FSTEP, (_hh - 1) * FSTEP))
 	_rock_mat.set_shader_parameter("texel", Vector2(1.0 / (_w - 1), 1.0 / (_hh - 1)))
 	_rock_mat.set_shader_parameter("cut_y", TOP + 0.03)
+	_rock_mat.set_shader_parameter("edge_fade", 0.8)
+	_fine_root = Node3D.new()  # se déplace avec la fenêtre
+	_fine_root.position.x = center()
+	add_child(_fine_root)
 	var j0 := 0
 	while j0 < _hh - 1:
 		var j1 := mini(j0 + CHUNK_ROWS, _hh - 1)
@@ -959,7 +1174,7 @@ func _build_fine() -> void:
 		var zmax := -INF
 		for j in range(j0, j1 + 1):
 			for i in _w:
-				verts.append(Vector3(-FX + i * FSTEP, FY0 + j * FSTEP, 0.0))
+				verts.append(Vector3(-FX + i * FSTEP, FY0 + j * FSTEP, 0.0))  # repère de la fenêtre
 				var d := _h[j * _w + i]
 				zmin = minf(zmin, d)
 				zmax = maxf(zmax, d)
@@ -980,7 +1195,7 @@ func _build_fine() -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
 		mi.material_override = _rock_mat
-		add_child(mi)
+		_fine_root.add_child(mi)
 		j0 = j1
 
 
@@ -1003,14 +1218,14 @@ func _build_grass() -> void:
 	for l: Vector3 in LEDGES:
 		for k in 9:
 			spots.append(Vector2(l.x + rng.randf_range(-0.45, 0.45) * l.z, l.y + 0.01))
-	for k in 2500:  # joints entre blocs
-		var x := rng.randf_range(-2.9, 2.9)
+	for k in 12000:  # joints entre blocs
+		var x := rng.randf_range(-STRIP_IN, STRIP_IN)
 		var y := rng.randf_range(0.3, 29.6)
 		if _facet(x, y).y < 0.012 and rng.randf() < 0.5:
 			spots.append(Vector2(x, y))
 	var keep: Array[Vector2] = []
 	for p in spots:
-		if _free(p.x, p.y, 0.12):
+		if absf(p.x) > 2.0 or _free(p.x, p.y, 0.12):
 			keep.append(p)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -1018,13 +1233,14 @@ func _build_grass() -> void:
 	mm.instance_count = keep.size()
 	for k in keep.size():
 		var p := keep[k]
-		var n := normal(p.x, p.y)
+		var n := Vector3((base_depth(p.x - 0.04, p.y) - base_depth(p.x + 0.04, p.y)) / 0.08,
+				(base_depth(p.x, p.y - 0.04) - base_depth(p.x, p.y + 0.04)) / 0.08, 1.0).normalized()
 		var up := (Vector3.UP * 0.75 + n * 0.45).normalized()
 		var side := up.cross(n).normalized()
 		if side.length() < 0.1:
 			side = Vector3.RIGHT
 		var b := Basis(side, up, side.cross(up)).rotated(up, rng.randf() * TAU) * rng.randf_range(0.7, 1.3)
-		mm.set_instance_transform(k, Transform3D(b, Vector3(p.x, p.y, depth(p.x, p.y) - 0.01)))
+		mm.set_instance_transform(k, Transform3D(b, Vector3(p.x, p.y, base_depth(p.x, p.y) - 0.01)))
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	mi.material_override = Toon.mat(Color.WHITE, 0.0, true)
@@ -1081,6 +1297,7 @@ func hold_color(i: int) -> Color:
 
 func reveal(i: int) -> void:
 	hold_known[i] = true
+	_save_state(i)
 	if hold_alive[i]:
 		_paint(i)
 		_upload_color()
@@ -1090,6 +1307,7 @@ func reveal(i: int) -> void:
 func chalk(i: int) -> void:
 	if not hold_chalk[i]:
 		hold_chalk[i] = true
+		_save_state(i)
 		_paint(i)
 		_upload_color()
 
@@ -1153,6 +1371,7 @@ func set_lit(levels: Dictionary) -> void:
 
 func break_hold(i: int) -> Vector3:
 	hold_alive[i] = false
+	_save_state(i)
 	_apply_hold(i, -1.0)
 	_paint(i)
 	_upload_height()
@@ -1167,10 +1386,13 @@ func restore() -> void:
 	for i in hold_pos.size():
 		if not hold_alive[i]:
 			hold_alive[i] = true
+			_save_state(i)
 			_apply_hold(i, 1.0)
 			_paint(i)
 			changed = true
 		hold_stress[i] = 0.0
+	for k: Vector2i in _state.keys():  # hors de la fenêtre aussi
+		_state[k][0] = true
 	if changed:
 		_upload_height()
 		_upload_color()

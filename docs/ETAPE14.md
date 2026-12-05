@@ -1,4 +1,4 @@
-# Étape 14 — toute la paroi grimpable (à valider)
+# Étape 14 — toute la paroi grimpable (validée)
 
 ## Principe : un couloir qui suit le grimpeur
 - Aujourd'hui, seule une bande de 6 m a des prises (carte fine de 2,5 cm, calculée au chargement).
@@ -21,3 +21,12 @@
 
 ## Plus tard
 - Les barres rocheuses plus haut dans la montagne, avec le même système (parois orientées).
+
+## Fait
+- Fenêtre sculptée de 8 m de large, toute la hauteur, qui suit le grimpeur sur ±30 m ; calcul en arrière-plan,
+  préparée dès qu'on marche au pied de la falaise ; bords fondus dans la paroi.
+- Prises tirées d'après l'endroit ; prises cassées, repérées et magnésie gardées par position.
+- Difficulté : voie d'origine au centre ; dalle pauvre, dévers franc, diaclases généreuses, pans lisses presque vides,
+  flancs un peu plus pauvres. Cinq nouvelles vires sur les flancs. Sortie possible partout au sommet.
+- Un seul semis de blocs pour toute la falaise (la paroi d'origine a changé de dessin, la voie reste garnie).
+- GRIMPER partout au pied de la falaise (±29 m). Les vires ne sont pas accessibles à pied.
