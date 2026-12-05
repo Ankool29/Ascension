@@ -1,4 +1,4 @@
-# Étape 15 — grimper comme dans Cairn : on se pose partout, la roche décide (à valider)
+# Étape 15 — grimper comme dans Cairn : on se pose partout, la roche décide (validée)
 
 ## Ce que fait Cairn (recherches)
 - Mains et pieds se posent presque n'importe où : creux, rebords, et même surfaces lisses. Un calcul mesure
@@ -25,3 +25,12 @@
 ## Comment tester
 - Grimper hors de la voie d'origine : les pieds trouvent toujours un appui ; les mains cherchent les rebords.
 - Dans la dalle, les pieds tiennent en adhérence ; sur un pan lisse vertical, les mains ne tiennent pas.
+
+## Fait
+- Au relâché, s'il n'y a pas de prise sous le geste : appui de roche choisi par la forme (`Wall.grip_at`) :
+  rebord profond = bac, rebord = bonne, petit rebord = moyenne, rien = lisse (main : presque rien ;
+  pied : adhérence moyenne sur la dalle, lisse ailleurs). Les prises existantes (bords de blocs, taillées) restent.
+- Repère sous la cible coloré : vert bac, jaune bonne, orange moyenne, rouge lisse.
+- Robot « joueur naïf » (`tools/bot3.gd`, vise au-dessus sans regarder) : presque toutes les saisies réussissent,
+  au centre comme sur les côtés (il tombe vers 3–4 m par maladresse).
+- Reste : retravailler la forme de la roche pour qu'elle se lise mieux de loin.

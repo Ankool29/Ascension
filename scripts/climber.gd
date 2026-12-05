@@ -309,7 +309,10 @@ func _push_room() -> float:
 
 
 func _reach_from(i: int, h: int, root: Vector3, n: Vector3) -> bool:
-	var p := wall.hold_pos[h]
+	return _reach_point(i, wall.hold_pos[h], root, n)
+
+
+func _reach_point(i: int, p: Vector3, root: Vector3, n: Vector3) -> bool:
 	var b := _bonus()
 	if p.distance_to(root) > reach(i) * 1.02 + b:
 		return false
@@ -340,6 +343,14 @@ func _candidate(i: int, root: Vector3, n: Vector3, p: Vector3) -> int:
 			bd = d
 			best = h
 	return best
+
+
+## Appui de roche autour de p (on se pose partout, la forme de la roche donne la qualité), s'il est atteignable.
+func _contact(i: int, root: Vector3, n: Vector3, p: Vector3) -> Array:
+	var g := wall.grip_at(p, GRAB_R, i >= LF)
+	if g.is_empty() or not _reach_point(i, g[0], root, n):
+		return []
+	return g
 
 
 func stick_end(i: int) -> void:
@@ -429,6 +440,13 @@ func _try_grab(i: int) -> void:
 		sp = _special(i, root, n, end_pos[i])
 	if not sp.is_empty() and (sp[0] == VIRE or sp[0] == JAM):
 		h = -1
+	if h < 0 and (sp.is_empty() or sp[0] == ADH):  # pas de prise : un appui de roche
+		var g := _contact(i, root, n, _stick_target(i, root, n))
+		if g.is_empty():
+			g = _contact(i, root, n, end_pos[i])
+		if not g.is_empty():
+			h = wall.add_contact(g)
+			sp = []
 	if h >= 0:
 		_attach(i, h)
 	elif not sp.is_empty():
@@ -498,8 +516,10 @@ func _process(delta: float) -> void:
 		for i in 4:
 			if attached[i] and hold_id[i] >= 0:
 				hold_id[i] = wall.find_at(anchor[i])
-				if hold_id[i] < 0:
-					hold_id[i] = VIRE  # appui gardé (rare : prise en bord de fenêtre)
+				if hold_id[i] < 0:  # appui de roche : on le recrée à la même place
+					var g := wall.grip_at(anchor[i], 0.0, i >= LF)
+					hold_id[i] = wall.add_contact([anchor[i], wall.normal(anchor[i].x, anchor[i].y), \
+							g[2] if not g.is_empty() else Wall.MOYENNE, 0.0])
 	if falling:
 		_ragdoll(delta)
 		return
@@ -854,12 +874,27 @@ func _update_lit(n: Vector3) -> void:
 		var tg := _stick_target(i, root, n)
 		var sp := _special(i, root, n, tg)
 		var best := _candidate(i, root, n, tg)
-		if not sp.is_empty() and (sp[0] == VIRE or sp[0] == JAM or (sp[0] == ADH and best < 0)):
+		if not sp.is_empty() and (sp[0] == VIRE or sp[0] == JAM or sp[0] == GROUND):
 			_spots[i].position = sp[1]
 			_spots[i].visible = true
+			_spot_color(i, Wall.BONNE)
 		elif best >= 0:
 			lit[best] = 2
+		else:  # repère de l'appui de roche, couleur selon sa qualité (comme le carré de Cairn)
+			var g := _contact(i, root, n, tg)
+			if not g.is_empty():
+				_spots[i].position = g[0]
+				_spots[i].visible = true
+				_spot_color(i, g[2])
 	wall.set_lit(lit)
+
+
+const SPOT_COL := [Color(1.0, 0.9, 0.3, 0.85), Color(1.0, 0.7, 0.3, 0.8), Color(1.0, 0.9, 0.3, 0.85),
+		Color(0.5, 1.0, 0.45, 0.9), Color(0.95, 0.4, 0.35, 0.75)]  # bonne, moyenne, friable, bac, lisse
+
+
+func _spot_color(i: int, q: int) -> void:
+	(_spots[i].material_override as StandardMaterial3D).albedo_color = SPOT_COL[q]
 
 
 static func _right(u: Vector3, n: Vector3) -> Vector3:

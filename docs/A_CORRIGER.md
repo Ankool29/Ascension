@@ -32,4 +32,4 @@
 - Corrigé : hors de la voie d'origine, la falaise tournait déjà de côté dès 8 m (grimpeur de travers, roche floue
   dans l'ombre) et les prises sculptées étaient rares (étouffées par les bords de blocs) : falaise de face sur ±31 m,
   environ une prise sculptée par m² en plus des bords de blocs, bandes de 8 cm jusqu'à 32 m.
-- À corriger : hors de la voie d'origine, presque pas d'appuis pour les pieds (vu sur téléphone) ; voir ETAPE15.
+- Corrigé : hors de la voie d'origine, presque pas d'appuis pour les pieds : on se pose maintenant partout (ETAPE15).

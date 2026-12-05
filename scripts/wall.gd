@@ -23,11 +23,11 @@ const FSTEP := 0.025  # maille de la carte de hauteur du couloir
 const FY0 := -1.0
 const CHUNK_ROWS := 100
 
-enum { BONNE, MOYENNE, FRIABLE, BAC }
-const GRIP := [1.0, 0.8, 0.85, 2.2]  # une prise moyenne fatigue comme si elle portait 1/0,8 du poids ; un bac repose
+enum { BONNE, MOYENNE, FRIABLE, BAC, LISSE }  # LISSE : roche sans prise (main) ou adhérence verticale (pied)
+const GRIP := [1.0, 0.8, 0.85, 2.2, 0.4]  # une prise moyenne fatigue comme si elle portait 1/0,8 du poids ; un bac repose
 ## Teinte légère par qualité : bonne et bac un peu plus clairs, moyenne plus sombre ;
 ## une friable ressemble à une bonne prise tant qu'on ne l'a pas repérée.
-const Q_TINT := [1.12, 0.9, 1.12, 1.15]
+const Q_TINT := [1.12, 0.9, 1.12, 1.15, 1.0]
 const FRIABLE_SEEN := Color(1.1, 0.8, 0.66)  # roche plus rousse : écaille repérée
 const GRANITE := Color(0.56, 0.545, 0.51)  # PAL_ROCK de style.gdshaderinc
 ## Formes des prises sculptées.
@@ -739,6 +739,76 @@ func _adopt(w: Wall) -> void:
 	version += 1
 
 
+## Meilleur appui de roche autour de p dans la fenêtre (comme Cairn : on se pose partout, la forme décide) :
+## rebord avec la roche qui recule au-dessus (bonne prise, bac si profond), bord de côté (latérale), sinon roche lisse :
+## adhérence pour un pied (meilleure si la paroi est couchée), presque rien pour une main.
+## Rend [position, normale, qualité, profondeur du rebord] ou [] hors de la fenêtre.
+func grip_at(p: Vector3, r: float, foot: bool) -> Array:
+	var st := 0.05
+	var k := int(r / st)
+	var bx := p.x
+	var by := p.y
+	var bs := 0.0
+	var best := -INF
+	for j in range(-k, k + 1):
+		for i in range(-k, k + 1):
+			var d := Vector2(i, j).length() * st
+			if d > r:
+				continue
+			var x := p.x + i * st
+			var y := p.y + j * st
+			if x < _x0 + 0.1 or x > _x0 + 2.0 * FX - 0.1 or y < 0.05 or y > TOP:
+				continue
+			var z := depth(x, y)
+			var up := z - depth(x, y + 0.05)
+			var side := maxf(z - depth(x - 0.05, y), z - depth(x + 0.05, y))
+			var s := maxf(up, side * 0.6)
+			var score := minf(s, 0.09) - d * 0.12
+			if score > best:
+				best = score
+				bx = x
+				by = y
+				bs = s
+	if best == -INF:
+		return []
+	var q := LISSE
+	if bs > 0.07:
+		q = BAC
+	elif bs > 0.035:
+		q = BONNE
+	elif bs > 0.015:
+		q = MOYENNE
+	else:  # rien à tenir : on se pose où l'on vise
+		bx = clampf(p.x, _x0 + 0.1, _x0 + 2.0 * FX - 0.1)
+		by = clampf(p.y, 0.05, TOP)
+		if foot and big_normal(by).y > 0.12:
+			q = MOYENNE  # adhérence sur la dalle
+	return [Vector3(bx, by, depth(bx, by - 0.01) + 0.01), normal(bx, by - 0.03), q, bs]
+
+
+## Appui de roche choisi par grip_at, ajouté comme prise le temps de la fenêtre (forme -2 : rien de sculpté).
+func add_contact(g: Array) -> int:
+	var i := hold_pos.size()
+	var pos: Vector3 = g[0]
+	hold_pos.append(pos)
+	hold_n.append(g[1])
+	hold_q.append(g[2])
+	hold_shape.append(-2)
+	hold_alive.append(true)
+	hold_known.append(false)
+	hold_chalk.append(false)
+	hold_stress.append(0.0)
+	hold_break.append(999.0)
+	_hx.append(Vector2(pos.x, pos.y))
+	_size.append(0.0)
+	_rot.append(0.0)
+	var key := Vector2i(floori(pos.x / CELL), floori(pos.y / CELL))
+	if not _grid.has(key):
+		_grid[key] = []
+	_grid[key].append(i)
+	return i
+
+
 ## Prise à cet endroit (à 3 cm près), ou -1 : retrouver une prise tenue quand la fenêtre change.
 func find_at(p: Vector3) -> int:
 	var best := -1
@@ -931,6 +1001,8 @@ func _place_hold(i: int) -> void:
 
 ## Couleur d'une prise : teinte de qualité, écaille repérée (rousse et fendue), magnésie sur le dessus.
 func _paint(i: int) -> void:
+	if hold_shape[i] == -2:
+		return  # appui de roche : rien de taillé à peindre
 	var rr := _reach_of(i)
 	var c := _hx[i]
 	var i0 := maxi(0, int((c.x - rr - _x0) / FSTEP))
