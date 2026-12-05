@@ -773,7 +773,7 @@ func _build_coarse() -> void:
 				var x := x0 + i * STEP
 				var inside := absf(x) < FX
 				verts.append(Vector3(x, y, base_depth(x, y) - (0.03 if inside else 0.0)))
-				cols.append(Color(0.0, 0.0, 1.0))  # roche (Toon.terrain)
+				cols.append(Color(0.0, 0.0, 1.0, 0.0))  # roche (Toon.terrain)
 		for j in ny:  # normales tirées de la grille elle-même
 			for i in nx:
 				var a := verts[j * nx + mini(i + 1, nx - 1)] - verts[j * nx + maxi(i - 1, 0)]
@@ -804,7 +804,7 @@ func _build_coarse() -> void:
 func flank_depth(x: float, y: float) -> float:
 	var e := maxf(absf(x) - X_MAX, 0.0)
 	var d := base_depth(clampf(x, X_MIN, X_MAX), y)
-	return d - 0.05 * e * e - 0.3 * e + noise.get_noise_2d(x * 0.25, y * 0.25) * 1.8 * minf(e / 6.0, 1.0)
+	return d - 0.012 * e * e - 0.3 * e + noise.get_noise_2d(x * 0.25, y * 0.25) * 1.8 * minf(e / 6.0, 1.0)
 
 
 func _build_flanks() -> void:
@@ -827,7 +827,7 @@ func _build_flanks() -> void:
 					idx.append_array([a, c, a + 1, c, c + 1, a + 1])
 				else:
 					idx.append_array([a, a + 1, c, c, a + 1, c + 1])
-		add_child(_terrain_mesh(verts, idx, Color(0.0, 0.0, 1.0)))
+		add_child(_terrain_mesh(verts, idx, Color(0.0, 0.0, 1.0, 0.0)))
 
 
 ## Plateau du sommet : part du bord de la paroi (petite corniche) et monte doucement vers l'arrière.
@@ -838,7 +838,7 @@ func summit_point(x: float, d: float) -> Vector3:
 
 
 func _build_summit() -> void:
-	var ds := [0.0, 0.25, 0.6, 1.0, 1.6, 2.4, 3.4, 4.6, 6.0, 8.0, 10.5, 13.5, 17.0, 21.0, 26.0, 32.0, 39.0, 47.0, 56.0, 66.0]
+	var ds := [0.0, 0.25, 0.6, 1.0, 1.6, 2.4, 3.4, 4.6, 6.0]  # corniche ; le plateau est dans Mountain
 	var nx := 101
 	var verts := PackedVector3Array()
 	var cols := PackedColorArray()
@@ -850,11 +850,11 @@ func _build_summit() -> void:
 			var v := noise.get_noise_2d(x * 0.3 + 50.0, ds[j] * 0.3)
 			var edge := clampf(1.0 - ds[j] / 1.0, 0.0, 1.0)  # éboulis et roche au bord
 			if v > 0.45:
-				cols.append(Color(0.0, 0.3, 0.7))
+				cols.append(Color(0.0, 0.3, 0.7, 0.0))
 			elif v > 0.3 or edge > 0.0:
-				cols.append(Color(0.3 * (1.0 - edge), 0.7, 0.3 * edge))
+				cols.append(Color(0.3 * (1.0 - edge), 0.7, 0.3 * edge, 0.0))
 			else:
-				cols.append(Color(1.0, 0.0, 0.0))
+				cols.append(Color(1.0, 0.0, 0.0, 0.0))
 	for j in ds.size() - 1:
 		for i in nx - 1:
 			var a := j * nx + i

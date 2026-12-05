@@ -1,4 +1,4 @@
-# Étape 12 — la montagne (à valider)
+# Étape 12 — la montagne (validée)
 
 ## La montagne : dessinée à la main, une seule, qu'on apprend
 - Un sommet fictif de granit, environ 2 km × 2 km de carte, 900 m de dénivelé du fond de vallée au sommet.
@@ -30,3 +30,10 @@
    avec la paroi actuelle placée comme première barre.
 2. Étape 13 : parois orientées dans la montagne et les itinéraires.
 3. Étape 14 : survie (si on la garde).
+
+## Fait (première livraison)
+- Montagne : vallée boisée, alpage, éboulis, cône du sommet en arêtes et couloirs, neige vers 2 700 m ;
+  relief lointain grossier et tuiles fines autour du joueur.
+- La paroi est la première barre ; au-delà de ses flancs, une rampe d'herbe et d'éboulis permet de la contourner.
+- Mode marche : stick MARCHE, caméra au doigt, bouton GRIMPER au pied de la paroi ; en haut de la paroi, on
+  repasse en marche sur le plateau. Chute ou Recommencer : retour à pied au pied de la paroi.

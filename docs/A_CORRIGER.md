@@ -18,3 +18,7 @@
 - Corrigé : plateau du sommet en aplat avec des éclats de roche qui dépassaient (haut du couloir coupé au niveau
   du plateau) ; la paroi n'était qu'une feuille sans flancs. Sac en boîte remplacé par un sac arrondi.
 - À corriger : limite de couleur de fatigue dentelée en haut des cuisses.
+- Corrigé : le décalage vertical de la caméra (grimpeur en haut de l'écran) l'abaissait sous le sol (aplat pâle
+  et bandes sous le grimpeur).
+- À corriger : en marche sur une pente en travers, les jambes se plient de côté ; marche encore simple.
+- À voir sur téléphone : temps de chargement (relief lointain, sapins) et fluidité des tuiles fines.

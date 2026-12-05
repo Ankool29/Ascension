@@ -1,8 +1,12 @@
 extends Node3D
-## Scène : décor, paroi, grimpeur, caméra à la troisième personne, interface.
+## Scène : montagne, décor, paroi, grimpeur (marche ou escalade), caméra à la troisième personne, interface.
 
 var wall: Wall
+var mountain: Mountain
 var climber: Climber
+var walker: Walker
+var walking := true
+var _top_in := -1.0  # passage en marche après le sommet de la paroi
 var cam: Camera3D
 var sticks: Sticks
 var yaw := 0.3
@@ -27,13 +31,21 @@ var _chunks: Array = []  # [MeshInstance3D, vitesse, durée restante]
 func _ready() -> void:
 	wall = Wall.new()
 	add_child(wall)
+	mountain = Mountain.new()
+	add_child(mountain)
+	mountain.setup(wall)
 	_scenery()
 	climber = Climber.new()
 	climber.wall = wall
 	add_child(climber)
+	walker = Walker.new()
+	walker.mountain = mountain
+	walker.wall = wall
+	walker.climber = climber
+	add_child(walker)
 	cam = Camera3D.new()
 	cam.fov = 62.0
-	cam.far = 400.0
+	cam.far = 6000.0
 	add_child(cam)
 	cam.current = true
 	_ui()
@@ -47,9 +59,40 @@ func _ready() -> void:
 func _restart() -> void:
 	wall.restore()
 	climber.reset()
-	_focus = climber.focus_point()
 	_reset_in = -1.0
 	_time = 0.0
+	_walk_at(Vector3(0.6, 0.0, 7.0), 0.0)
+	_focus = walker.B
+
+
+## Passage en marche : le grimpeur quitte la paroi (corde, repères et anneaux rangés).
+func _walk_at(p: Vector3, a: float) -> void:
+	walking = true
+	climber.set_process(false)
+	for c in climber.get_children():
+		c.visible = c == climber.look
+	wall.set_lit({})
+	walker.place(p, a)
+	walker.set_process(true)
+	pitch = 0.3  # en marche, la caméra regarde d'un peu plus haut
+	dist = 5.0
+	sticks.walking = true
+	studying = false
+
+
+func _start_climb() -> void:
+	walking = false
+	walker.set_process(false)
+	walker.move = Vector2.ZERO
+	climber.reset()
+	for c in climber.get_children():
+		c.visible = true
+	climber.set_process(true)
+	sticks.walking = false
+	sticks.climb_ok = false
+	pitch = -0.1
+	dist = 4.3
+	_say("En paroi !")
 
 
 func _scenery() -> void:
@@ -66,6 +109,10 @@ func _scenery() -> void:
 	env.ambient_light_sky_contribution = 0.0
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.fog_enabled = true  # lointain bleuté
+	env.fog_light_color = Color(0.7, 0.77, 0.86)
+	env.fog_density = 0.00015
+	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -75,71 +122,24 @@ func _scenery() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 35.0
 	add_child(sun)
-	add_child(_ground())
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
-	for k in 16:  # blocs au pied de la paroi
-		var pos := Vector3(rng.randf_range(-12, 12), 0.0, rng.randf_range(1.5, 14.0))
-		if absf(pos.x) < 1.8 and pos.z < 4.0:
-			pos.x += 3.5
-		add_child(_boulder(pos, rng.randf_range(0.4, 1.5), rng))
-	for k in 10:  # et sur le plateau du sommet
-		var p := wall.summit_point(rng.randf_range(-20.0, 20.0), rng.randf_range(4.0, 30.0))
-		add_child(_boulder(p, rng.randf_range(0.5, 2.0), rng))
+	for k in 60:  # blocs au pied de la paroi, dans l'alpage et sur le plateau
+		var x := rng.randf_range(-60.0, 60.0) * (1.0 + k / 15.0)
+		var z := rng.randf_range(1.5, 14.0) if k < 16 else rng.randf_range(-250.0, 120.0)
+		if absf(x) < 2.5 and z < 9.0:
+			x += 4.0
+		if k >= 16 and z < 20.0 and z > mountain.zf(x) - 8.0 and Mountain.cliff(x) > 0.2:
+			continue  # pas dans la paroi
+		add_child(_boulder(Vector3(x, mountain.height(x, z), z), rng.randf_range(0.4, 1.5) * (1.0 + k / 30.0), rng))
 	# montagnes lointaines : trois plans de crêtes, de plus en plus pâles et bleutés avec la distance
 	var noise := FastNoiseLite.new()
 	noise.seed = 3
 	noise.frequency = 1.2
-	var layers := [[90.0, Vector2(18, 50), Color(0.42, 0.5, 0.58)], [170.0, Vector2(35, 95), Color(0.56, 0.64, 0.74)],
-			[280.0, Vector2(60, 150), Color(0.7, 0.77, 0.86)]]
+	var layers := [[2000.0, Vector2(250, 800), Color(0.5, 0.58, 0.68)], [3000.0, Vector2(500, 1300), Color(0.62, 0.7, 0.8)],
+			[4200.0, Vector2(800, 1900), Color(0.74, 0.8, 0.88)]]
 	for li in layers.size():
 		add_child(_ridge(layers[li][0], layers[li][1], layers[li][2], noise, li))
-	for k in 36:  # sapins au pied de la paroi
-		var x := rng.randf_range(-30.0, 30.0)
-		var z := rng.randf_range(6.0, 45.0)
-		if absf(x) < 6.0 and z < 18.0:
-			continue
-		add_child(_pine(Vector3(x, 0.0, z), rng.randf_range(2.5, 6.0)))
-
-
-## Sol : prairie en taches de verts, terre et éboulis gris au pied de la paroi, léger relief au loin.
-func _ground() -> MeshInstance3D:
-	var nz := FastNoiseLite.new()
-	nz.seed = 9
-	nz.frequency = 0.08
-	var verts := PackedVector3Array()
-	var cols := PackedColorArray()
-	var idx := PackedInt32Array()
-	var n := 80
-	var size := 200.0
-	for j in n + 1:
-		for i in n + 1:
-			var x := -size * 0.5 + size * i / n
-			var z := -40.0 + size * j / n
-			var far := clampf((absf(x) + maxf(z, 0.0) - 20.0) / 60.0, 0.0, 1.0)
-			var y := nz.get_noise_2d(x * 0.3, z * 0.3) * 3.0 * far - 0.02
-			verts.append(Vector3(x, y, z))
-			var v := nz.get_noise_2d(x, z)
-			var s := clampf((v - 0.35) / 0.15, 0.0, 1.0)  # taches d'éboulis
-			s = maxf(s, clampf((5.0 - z) / 4.0, 0.0, 1.0) * clampf((16.0 - absf(x)) / 4.0, 0.0, 1.0))  # pied de la paroi
-			cols.append(Color(1.0 - s, s, 0.0))
-	for j in n:
-		for i in n:
-			var a := j * (n + 1) + i
-			var c := a + n + 1
-			idx.append_array([a, a + 1, c, a + 1, c + 1, c])
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_COLOR] = cols
-	arr[Mesh.ARRAY_INDEX] = idx
-	var st := SurfaceTool.new()
-	st.create_from_arrays(arr)
-	st.generate_normals()
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = Toon.terrain()
-	return mi
 
 
 ## Bloc de granit : sphère bosselée et aplatie, posée (enfoncée d'un tiers), mousse sur le dessus.
@@ -164,7 +164,7 @@ func _boulder(pos: Vector3, size: float, rng: RandomNumberGenerator) -> MeshInst
 	arr[Mesh.ARRAY_TANGENT] = null
 	var cols := PackedColorArray()
 	cols.resize(verts.size())
-	cols.fill(Color(0.0, 0.0, 1.0))
+	cols.fill(Color(0.0, 0.0, 1.0, 0.0))
 	arr[Mesh.ARRAY_COLOR] = cols
 	var st := SurfaceTool.new()
 	st.create_from_arrays(arr)
@@ -183,7 +183,7 @@ func _ridge(radius: float, hrange: Vector2, col: Color, noise: FastNoiseLite, la
 	var cols := PackedColorArray()
 	var idx := PackedInt32Array()
 	var steps := 160
-	var center := Vector3(0, 0, -20)
+	var center := Vector3(0, -200, -600)
 	for k in steps + 1:
 		var a := TAU * k / steps
 		var n := noise.get_noise_2d(cos(a) * 3.0 + layer * 10.0, sin(a) * 3.0) * 0.5 + 0.5
@@ -217,36 +217,6 @@ func _ridge(radius: float, hrange: Vector2, col: Color, noise: FastNoiseLite, la
 	return mi
 
 
-## Sapin : trois étages de cônes et un tronc.
-func _pine(pos: Vector3, h: float) -> Node3D:
-	var tree := Node3D.new()
-	tree.position = pos
-	var green := Toon.mat(Color(0.2, 0.36, 0.27), 0.03)
-	for k in 3:
-		var c := CylinderMesh.new()
-		c.top_radius = 0.0
-		c.bottom_radius = h * (0.28 - k * 0.06)
-		c.height = h * 0.45
-		c.radial_segments = 7
-		c.rings = 1
-		var mi := MeshInstance3D.new()
-		mi.mesh = c
-		mi.material_override = green
-		mi.position = Vector3(0, h * (0.35 + k * 0.22), 0)
-		tree.add_child(mi)
-	var t := CylinderMesh.new()
-	t.top_radius = h * 0.035
-	t.bottom_radius = h * 0.045
-	t.height = h * 0.3
-	t.radial_segments = 5
-	var tr := MeshInstance3D.new()
-	tr.mesh = t
-	tr.material_override = Toon.mat(Color(0.36, 0.25, 0.18), 0.02)
-	tr.position = Vector3(0, h * 0.15, 0)
-	tree.add_child(tr)
-	return tree
-
-
 func _ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -258,6 +228,8 @@ func _ui() -> void:
 		pitch = clampf(pitch + rel.y * 0.004, -1.0, 1.1))
 	sticks.camera_pinch.connect(func(f: float) -> void:
 		dist = clampf(dist / f, 2.2, 10.0))
+	sticks.walk_move.connect(func(v: Vector2) -> void: walker.move = v)
+	sticks.climb_pressed.connect(_start_climb)
 	sticks.study.connect(func(on: bool) -> void:
 		studying = on
 		_study_off = 0.0
@@ -306,8 +278,8 @@ func _on_fell(h: float, caught: bool) -> void:
 
 
 func _on_summit() -> void:
-	_say("Sommet atteint en %d:%02d !" % [int(_time) / 60, int(_time) % 60])
-	_msg_t = 1000.0
+	_say("Haut de la paroi en %d:%02d !" % [int(_time) / 60, int(_time) % 60])
+	_top_in = 2.5
 
 
 func _chunk(pos: Vector3, n: Vector3) -> void:
@@ -320,12 +292,24 @@ func _chunk(pos: Vector3, n: Vector3) -> void:
 
 
 func _process(delta: float) -> void:
-	if not climber.falling and not climber.won:
-		_time += delta
-	var y := climber.focus_point().y
-	if not climber.falling:
-		_best = maxf(_best, y)
-	_alt.text = "Altitude %.1f m / %d m\nRecord %.1f m" % [maxf(y - 1.0, 0.0), int(Wall.TOP), maxf(_best - 1.0, 0.0)]
+	if walking:
+		walker.cam_yaw = yaw
+		sticks.climb_ok = walker.can_climb()
+		mountain.follow(walker.pos)
+		_alt.text = "Altitude %d m" % roundi(mountain.altitude(walker.pos.y))
+	else:
+		mountain.follow(climber.B)
+		if not climber.falling and not climber.won:
+			_time += delta
+		var y := climber.focus_point().y
+		if not climber.falling:
+			_best = maxf(_best, y)
+		_alt.text = "Paroi %.1f m / %d m\nRecord %.1f m" % [maxf(y - 1.0, 0.0), int(Wall.TOP), maxf(_best - 1.0, 0.0)]
+	if _top_in > 0.0:
+		_top_in -= delta
+		if _top_in <= 0.0:
+			var x := clampf(climber.B.x, -2.0, 2.0)
+			_walk_at(Vector3(x, 0.0, mountain.zf(x) - 5.0), 0.0)
 	if _msg_t > 0.0:
 		_msg_t -= delta
 		_msg.modulate.a = clampf(_msg_t, 0.0, 1.0)
@@ -346,9 +330,9 @@ func _process(delta: float) -> void:
 
 
 func _update_camera(delta: float) -> void:
-	_study_k = move_toward(_study_k, 1.0 if studying and not climber.falling else 0.0, delta * 2.5)
+	_study_k = move_toward(_study_k, 1.0 if studying and not climber.falling and not walking else 0.0, delta * 2.5)
 	var k := smoothstep(0.0, 1.0, _study_k)
-	var target := climber.focus_point()
+	var target: Vector3 = walker.B if walking else climber.focus_point()
 	var d := dist
 	var y := yaw
 	var p := pitch
@@ -361,9 +345,10 @@ func _update_camera(delta: float) -> void:
 	_focus = _focus.lerp(target, minf(1.0, 4.0 * delta))
 	var dir := Vector3(sin(y) * cos(p), sin(p), cos(y) * cos(p))
 	var pos := _focus + dir * d
-	if pos.y < Wall.TOP and pos.x > Wall.X_MIN and pos.x < Wall.X_MAX:
+	if pos.y < Wall.TOP and pos.x > Wall.X_MIN and pos.x < Wall.X_MAX and pos.z > mountain.zf(pos.x) - 3.0:
 		pos.z = maxf(pos.z, wall.depth(pos.x, maxf(pos.y, 0.0)) + 0.7)
-	pos.y = maxf(pos.y, 0.3)
+	# le décalage vertical de l'image (v_offset) abaisse aussi le point de vue : on reste au-dessus du sol
+	pos.y = maxf(pos.y, mountain.height(pos.x, pos.z) + 0.5 + d * 0.22 * (1.0 - k * 0.6))
 	cam.v_offset = 0.0
 	cam.look_at_from_position(pos, _focus, Vector3.UP)
 	# le grimpeur se place dans le haut de l'écran, au-dessus des sticks

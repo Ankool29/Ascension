@@ -1,6 +1,6 @@
 // Terrain façon Cairn (sol, plateau du sommet, flancs de la paroi, blocs) : textures photographiées
 // (herbe, éboulis, granit) projetées dans le monde et ramenées à des teintes peintes, cel shading à ombres bleues.
-// COLOR : r = herbe, g = éboulis, b = roche ; la roche gagne aussi sur les pentes raides, la mousse sur les dessus.
+// COLOR : r = herbe, g = éboulis, b = roche, a = neige ; la roche gagne aussi sur les pentes raides, la mousse sur les dessus.
 shader_type spatial;
 render_mode specular_disabled;
 
@@ -20,15 +20,19 @@ uniform float rock_scale = 0.45;
 uniform float steep = 1.0;  // la roche prend les pentes raides
 uniform float moss = 0.0;   // herbe sur les dessus (blocs)
 uniform float far_fade = 90.0;  // au loin, aplats sans texture
+uniform vec3 snow_col : source_color = vec3(0.92, 0.94, 0.98);
+uniform vec4 hole = vec4(0.0);  // (x0, z0, x1, z1) : rectangle laissé aux tuiles fines
 
 varying vec3 wpos;
 varying vec3 wnrm;
 varying vec3 w;
+varying float snow;
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	w = COLOR.rgb;
+	snow = COLOR.a;
 }
 
 vec3 styl(vec3 t, vec3 mean, vec3 col) {
@@ -37,6 +41,7 @@ vec3 styl(vec3 t, vec3 mean, vec3 col) {
 }
 
 void fragment() {
+	if (hole.z > hole.x && wpos.x > hole.x && wpos.x < hole.z && wpos.z > hole.y && wpos.z < hole.w) discard;
 	vec3 n = normalize(wnrm);
 	float up = n.y;
 	vec3 ww = max(w, vec3(0.0));
@@ -63,7 +68,8 @@ void fragment() {
 	vec3 r = styl(rt, rock_mean, rock_col);
 	vec3 c = g * ww.r + s * ww.g + r * ww.b;
 	vec3 plain = grass_col * ww.r + scree_col * ww.g + rock_col * ww.b;
-	ALBEDO = mix(plain, c, fade);
+	c = mix(plain, c, fade);
+	ALBEDO = mix(c, snow_col, clamp(snow, 0.0, 1.0));
 }
 
 void light() {

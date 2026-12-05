@@ -52,7 +52,7 @@ func _ready() -> void:
 	o.set_shader_parameter("width", 0.007)
 	body_mat.next_pass = o
 	body.material_override = body_mat
-	body.custom_aabb = AABB(Vector3(-40, -40, -40), Vector3(80, 80, 80))  # le squelette part loin du repos
+	body.custom_aabb = AABB(Vector3(-3000, -500, -3000), Vector3(6000, 2000, 6000))  # le squelette part loin du repos
 	var ball := _sphere(1.0, 8, 4)
 	_belt = _part(BoxMesh.new(), Toon.mat(HARNESS, 0.004))
 	var cap := _sphere(0.118, 12, 4)
