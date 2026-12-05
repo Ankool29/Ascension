@@ -46,8 +46,8 @@ const PLACE_TIME := 1.5  # temps pour planter un piton (s)
 const SLING := 0.55      # longueur de la longe quand on se vache (m)
 const STRETCH := 0.4     # allongement de la corde qui amortit la chute (m)
 const CLIP_RANGE := 1.2  # distance au piton pour pouvoir se vacher (m)
-const COL_ARM := Color(0.22, 0.45, 0.6)
-const COL_LEG := Color(0.36, 0.3, 0.24)
+const COL_ARM := ClimberLook.JACKET
+const COL_LEG := ClimberLook.PANTS
 const COL_TIRED := Color(1.0, 0.55, 0.08)
 const COL_DEAD := Color(0.95, 0.07, 0.04)
 const LINKS := [[0, 1], [1, 2], [1, 3], [1, 4], [3, 4], [2, 9], [2, 10], [9, 10], [3, 9], [4, 10], [3, 10],
@@ -99,14 +99,9 @@ var tiptoe := false  # sur la pointe des pieds
 var twist := 0.0  # rotation du bassin et du buste par rapport à la paroi (rad, ±1,2 : de profil)
 
 # rendu
-var _limb_mat: Array[ShaderMaterial] = []
-var _limb: Array = []  # par membre : [haut, bas, articulation, extrémité]
+var look: ClimberLook
 var _markers: Array[MeshInstance3D] = []
 var _spots: Array[MeshInstance3D] = []  # appui spécial visé (vire, coincement)
-var _torso: MeshInstance3D
-var _pack: MeshInstance3D
-var _head: MeshInstance3D
-var _hat: MeshInstance3D
 # pantin
 var _p := PackedVector3Array()
 var _pp := PackedVector3Array()
@@ -983,37 +978,9 @@ func _end_catch() -> void:
 # --- Rendu ---
 
 func _build_body() -> void:
-	_torso = _part(BoxMesh.new(), Toon.mat(Color(0.75, 0.32, 0.18), 0.012))
-	_pack = _part(BoxMesh.new(), Toon.mat(Color(0.45, 0.33, 0.2), 0.012))
-	var hm := SphereMesh.new()
-	hm.radius = 0.11
-	hm.height = 0.24
-	hm.radial_segments = 10
-	hm.rings = 6
-	_head = _part(hm, Toon.mat(Color(0.86, 0.66, 0.52), 0.012))
-	var cap := SphereMesh.new()
-	cap.radius = 0.118
-	cap.height = 0.14
-	cap.is_hemisphere = true
-	cap.radial_segments = 10
-	cap.rings = 3
-	_hat = _part(cap, Toon.mat(Color(0.85, 0.2, 0.15), 0.008))
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 1.0
-	cyl.bottom_radius = 1.0
-	cyl.height = 1.0
-	cyl.radial_segments = 8
-	cyl.rings = 1
-	var joint := SphereMesh.new()
-	joint.radius = 1.0
-	joint.height = 2.0
-	joint.radial_segments = 8
-	joint.rings = 4
+	look = ClimberLook.new()
+	add_child(look)
 	for i in 4:
-		var m := Toon.mat(COL_ARM if i < 2 else COL_LEG, 0.012)
-		_limb_mat.append(m)
-		var end_mesh: Mesh = joint if i < 2 else BoxMesh.new()
-		_limb.append([_part(cyl, m), _part(cyl, m), _part(joint, m), _part(end_mesh, m)])
 		var mk := MeshInstance3D.new()
 		var sm := SphereMesh.new()
 		sm.radius = 0.035
@@ -1095,28 +1062,19 @@ func _draw_pose() -> void:
 
 func _render(chest: Vector3, pelvis: Vector3, head: Vector3, r: Vector3, roots: Array, mids: Array, ends: Array) -> void:
 	var u := (chest - pelvis).normalized()
+	var rh: Vector3 = (roots[RF] - roots[LF]).normalized()
 	var n := r.cross(u).normalized()
-	r = u.cross(n).normalized()
-	var c := (chest + pelvis) * 0.5 + u * 0.03
-	_torso.transform = Transform3D(Basis(r * 0.36, u * 0.6, n * 0.2), c)
-	_pack.transform = Transform3D(Basis(r * 0.3, u * 0.42, n * 0.17), c + u * 0.05 + n * 0.18)
-	_head.transform = Transform3D(Basis(r, u, n), head)
-	_hat.transform = Transform3D(Basis(r, u, n), head + u * 0.01)
+	var toes := [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+	for i in [LF, RF]:
+		toes[i] = ends[i] - n * ANKLE.x - u * (ANKLE.y + (TIPTOE if tiptoe and attached[i] else 0.0))
+	var cols := []
+	var tired := 0.0
 	for i in 4:
-		var parts: Array = _limb[i]
-		var arm := i < 2
-		_seg(parts[0], roots[i], mids[i], 0.055 if arm else 0.075)
-		_seg(parts[1], mids[i], ends[i], 0.045 if arm else 0.06)
-		var jr := 0.05 if arm else 0.065
-		parts[2].transform = Transform3D(Basis.from_scale(Vector3.ONE * jr), mids[i])
-		if arm:
-			parts[3].transform = Transform3D(Basis.from_scale(Vector3.ONE * 0.055), ends[i])
-		else:
-			var toe: Vector3 = ends[i] - n * ANKLE.x - u * (ANKLE.y + (TIPTOE if tiptoe and attached[i] else 0.0))
-			parts[3].transform = Transform3D(Basis(r * 0.1, u * 0.07, n * 0.24), toe + n * 0.11 + u * 0.03)
-		_limb_mat[i].set_shader_parameter("albedo", limb_color(i))
+		cols.append(limb_color(i))
+		tired = maxf(tired, fatigue[i])
 		_markers[i].visible = controlled[i]
 		_markers[i].position = ends[i]
+	look.render(chest, pelvis, head, r, rh, roots, mids, ends, toes, attached, cols, rope.left(), tired)
 
 
 static func _seg(mi: MeshInstance3D, a: Vector3, b: Vector3, radius: float) -> void:

@@ -46,9 +46,13 @@ void fragment() {
 	c *= 0.9 + 0.1 * floor(b * 3.0 + 0.5) / 1.5;
 	// liseré clair sur les dessus (rebords, prises)
 	c = mix(c, vec3(0.86, 0.82, 0.74), smoothstep(0.45, 0.7, n.y) * 0.45);
-	// encre dans les ruptures de pente (sous les arêtes, joints)
+	// encre dans les ruptures de pente (sous les arêtes, joints), plus fine et estompée au loin
 	float steep = length(grad);
-	c *= mix(1.0, 0.35, smoothstep(2.2, 4.0, steep));
+	float ink = smoothstep(2.6, 4.2, steep) * (1.0 - smoothstep(6.0, 16.0, length(VERTEX)));
+	c *= mix(1.0, 0.4, ink);
+	// granit plus chaud en bas, plus froid et clair en haut
+	float alt = clamp(wpos.y / 30.0, 0.0, 1.0);
+	c *= mix(vec3(1.04, 1.0, 0.94), vec3(0.98, 1.0, 1.05), alt);
 	ALBEDO = c;
 }
 

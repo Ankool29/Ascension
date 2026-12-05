@@ -522,6 +522,7 @@ func _bake() -> void:
 	for i in hold_pos.size():
 		_apply_hold(i, 1.0)
 	_patina()
+	_soften()
 	_col = _cbase.duplicate()
 	for i in hold_pos.size():
 		_place_hold(i)
@@ -535,6 +536,16 @@ func _bake() -> void:
 
 const LICHEN := [Color(0.66, 0.68, 0.38), Color(0.58, 0.63, 0.55), Color(0.8, 0.55, 0.28)]
 var _clean := PackedByteArray()  # 1 là où les grimpeurs ont nettoyé la roche (autour des prises)
+
+
+## Adoucit la carte de hauteur (flou 1-2-1) : les arêtes restent franches mais sans marches d'escalier en diagonale.
+func _soften() -> void:
+	var src := _h.duplicate()
+	for j in range(1, _hh - 1):
+		for i in range(1, _w - 1):
+			var a := j * _w + i
+			_h[a] = (src[a] * 4.0 + (src[a - 1] + src[a + 1] + src[a - _w] + src[a + _w]) * 2.0 + src[a - _w - 1] + \
+					src[a - _w + 1] + src[a + _w - 1] + src[a + _w + 1]) / 16.0
 
 
 ## Patine du temps, par bandes réparties sur les cœurs : creux plus sombres, coulées sous les rebords,

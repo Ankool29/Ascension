@@ -56,11 +56,8 @@ func _scenery() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.32, 0.52, 0.82)
-	sm.sky_horizon_color = Color(0.8, 0.85, 0.9)
-	sm.ground_horizon_color = Color(0.75, 0.78, 0.82)
-	sm.ground_bottom_color = Color(0.35, 0.37, 0.36)
+	var sm := ShaderMaterial.new()
+	sm.shader = preload("res://shaders/sky.gdshader")
 	sky.sky_material = sm
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -78,12 +75,7 @@ func _scenery() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 35.0
 	add_child(sun)
-	var ground := MeshInstance3D.new()
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(160, 160)
-	ground.mesh = pm
-	ground.material_override = Toon.mat(Color(0.46, 0.52, 0.34))
-	add_child(ground)
+	add_child(_ground())
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
 	for k in 14:  # blocs au pied de la paroi
@@ -98,21 +90,135 @@ func _scenery() -> void:
 		if absf(b.position.x) < 1.8 and b.position.z < 4.0:
 			b.position.x += 3.5
 		b.rotation.y = rng.randf() * TAU
-		b.material_override = Toon.mat(Color(0.55, 0.54, 0.5), 0.02)
+		b.material_override = Toon.mat(Color(0.45, 0.44, 0.42), 0.02)
 		add_child(b)
-	for k in 10:  # sommets lointains
-		var m := MeshInstance3D.new()
+	# montagnes lointaines : trois plans de crêtes, de plus en plus pâles et bleutés avec la distance
+	var noise := FastNoiseLite.new()
+	noise.seed = 3
+	noise.frequency = 1.2
+	var layers := [[90.0, Vector2(18, 50), Color(0.42, 0.5, 0.58)], [170.0, Vector2(35, 95), Color(0.56, 0.64, 0.74)],
+			[280.0, Vector2(60, 150), Color(0.7, 0.77, 0.86)]]
+	for li in layers.size():
+		add_child(_ridge(layers[li][0], layers[li][1], layers[li][2], noise, li))
+	for k in 36:  # sapins au pied de la paroi
+		var x := rng.randf_range(-30.0, 30.0)
+		var z := rng.randf_range(6.0, 45.0)
+		if absf(x) < 6.0 and z < 18.0:
+			continue
+		add_child(_pine(Vector3(x, 0.0, z), rng.randf_range(2.5, 6.0)))
+
+
+## Sol : prairie en taches de verts, terre et éboulis gris au pied de la paroi, léger relief au loin.
+func _ground() -> MeshInstance3D:
+	var nz := FastNoiseLite.new()
+	nz.seed = 9
+	nz.frequency = 0.08
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	var n := 80
+	var size := 200.0
+	for j in n + 1:
+		for i in n + 1:
+			var x := -size * 0.5 + size * i / n
+			var z := -40.0 + size * j / n
+			var far := clampf((absf(x) + maxf(z, 0.0) - 20.0) / 60.0, 0.0, 1.0)
+			var y := nz.get_noise_2d(x * 0.3, z * 0.3) * 3.0 * far - 0.02
+			verts.append(Vector3(x, y, z))
+			var v := nz.get_noise_2d(x, z)
+			var g := Color(0.22, 0.31, 0.17).lerp(Color(0.33, 0.39, 0.2), v * 0.5 + 0.5)
+			if v > 0.45:
+				g = Color(0.38, 0.32, 0.22)  # terre
+			if z < 4.0 and absf(x) < 12.0:  # éboulis au pied de la paroi
+				g = g.lerp(Color(0.42, 0.41, 0.39), clampf((4.0 - z) / 4.0, 0.0, 1.0) * 0.8)
+			cols.append(g)
+	for j in n:
+		for i in n:
+			var a := j * (n + 1) + i
+			var c := a + n + 1
+			idx.append_array([a, a + 1, c, a + 1, c + 1, c])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	var st := SurfaceTool.new()
+	st.create_from_arrays(arr)
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = Toon.mat(Color.WHITE, 0.0, true)
+	return mi
+
+
+## Crête de montagnes en anneau autour de la paroi (aplat sans ombre, sommets enneigés au loin).
+func _ridge(radius: float, hrange: Vector2, col: Color, noise: FastNoiseLite, layer: int) -> MeshInstance3D:
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	var steps := 160
+	var center := Vector3(0, 0, -20)
+	for k in steps + 1:
+		var a := TAU * k / steps
+		var n := noise.get_noise_2d(cos(a) * 3.0 + layer * 10.0, sin(a) * 3.0) * 0.5 + 0.5
+		var jag := absf(noise.get_noise_2d(a * 20.0, layer * 7.0)) * 0.25
+		var h := lerpf(hrange.x, hrange.y, clampf(n + jag, 0.0, 1.0))
+		var dir := Vector3(sin(a), 0.0, cos(a))
+		verts.append(center + dir * radius + Vector3.DOWN * 5.0)
+		verts.append(center + dir * radius + Vector3.UP * h)
+		cols.append(col)
+		var snow := layer > 0 and h > hrange.y * 0.75
+		cols.append(Color(0.93, 0.95, 0.98) if snow else col.lightened(0.08))
+		if k < steps:
+			var b := k * 2
+			idx.append_array([b, b + 1, b + 2, b + 1, b + 3, b + 2])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.vertex_color_is_srgb = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## Sapin : trois étages de cônes et un tronc.
+func _pine(pos: Vector3, h: float) -> Node3D:
+	var tree := Node3D.new()
+	tree.position = pos
+	var green := Toon.mat(Color(0.2, 0.36, 0.27), 0.03)
+	for k in 3:
 		var c := CylinderMesh.new()
 		c.top_radius = 0.0
-		c.bottom_radius = rng.randf_range(25, 45)
-		c.height = rng.randf_range(35, 70)
-		c.radial_segments = 6
+		c.bottom_radius = h * (0.28 - k * 0.06)
+		c.height = h * 0.45
+		c.radial_segments = 7
 		c.rings = 1
-		m.mesh = c
-		var side := -1.0 if k % 2 == 0 else 1.0
-		m.position = Vector3(side * rng.randf_range(45, 110), c.height * 0.5 - 2.0, rng.randf_range(-80, 40))
-		m.material_override = Toon.mat(Color(0.5, 0.55, 0.62))
-		add_child(m)
+		var mi := MeshInstance3D.new()
+		mi.mesh = c
+		mi.material_override = green
+		mi.position = Vector3(0, h * (0.35 + k * 0.22), 0)
+		tree.add_child(mi)
+	var t := CylinderMesh.new()
+	t.top_radius = h * 0.035
+	t.bottom_radius = h * 0.045
+	t.height = h * 0.3
+	t.radial_segments = 5
+	var tr := MeshInstance3D.new()
+	tr.mesh = t
+	tr.material_override = Toon.mat(Color(0.36, 0.25, 0.18), 0.02)
+	tr.position = Vector3(0, h * 0.15, 0)
+	tree.add_child(tr)
+	return tree
 
 
 func _ui() -> void:
