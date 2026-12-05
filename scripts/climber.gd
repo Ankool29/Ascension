@@ -41,7 +41,7 @@ const JETE_TIME := 0.55  # durée de l'élan d'un jeté (s)
 const JETE_BONUS := 0.25 # portée gagnée au sommet de l'élan (m)
 const BODY_GAP := 0.3    # distance du bassin à la paroi
 const ANKLE := Vector2(0.13, 0.07)  # cheville par rapport à la pointe du pied (hors paroi, en haut)
-const SHAKE_DELAY := 0.4 # stick maintenu à fond vers le bas : secouer
+const SHAKE_DELAY := 0.25 # stick maintenu vers le bas : secouer
 const PLACE_TIME := 1.5  # temps pour planter un piton (s)
 const SLING := 0.55      # longueur de la longe quand on se vache (m)
 const STRETCH := 0.4     # allongement de la corde qui amortit la chute (m)
@@ -522,12 +522,14 @@ func _process(delta: float) -> void:
 		var speed := 1.5
 		if controlled[i]:
 			var v := stick[i]
-			if v.y < -0.8 and v.length() > 0.9:
+			# bras : tout le bas du stick sert à secouer (une main ne va pas chercher sous la hanche) ;
+			# pied : seulement le bord du bas, et s'il ne vise aucune prise
+			var low := v.y < -0.6 if i < 2 else (v.y < -0.8 and v.length() > 0.9)
+			if low:
 				_bottom[i] += delta
 			else:
 				_bottom[i] = 0.0
-			# secouer seulement si le geste ne vise aucune prise (sinon on veut l'attraper, même tout en bas)
-			shaking[i] = _bottom[i] > SHAKE_DELAY and _candidate(i, root, n, _stick_target(i, root, n)) < 0
+			shaking[i] = _bottom[i] > SHAKE_DELAY and (i < 2 or _candidate(i, root, n, _stick_target(i, root, n)) < 0)
 			if shaking[i]:
 				target = root + Vector3.DOWN * (reach(i) * 0.85) + n * 0.25 + r * (sin(_t * 28.0) * 0.07)
 				speed = 4.0

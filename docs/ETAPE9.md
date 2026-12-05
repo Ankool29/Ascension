@@ -22,5 +22,8 @@
 - Rendu : cel shading à trois tons, ombres bleutées (roche et grimpeur), encre dans les ruptures de pente,
   liseré clair sur les dessus, texture peinte à larges touches. Cuisson de la carte répartie sur les cœurs.
 
-## Livraison 2 : patine
-- Lichens, coulées sombres sous les reliefs, touffes d'herbe dans les fissures et sur les vires, creux plus sombres.
+## Livraison 2 : patine (faite)
+- `_patina` (par bandes, sur tous les cœurs) : creux plus sombres et bosses plus claires, coulées en traînées sous les
+  rebords (jusqu'à 80 cm), lichens vert-jaune et gris-vert en taches à bords irréguliers, orange rare.
+  Les abords des prises restent propres (les grimpeurs les nettoient).
+- `_build_grass` : touffes d'herbe dans les diaclases, la fissure, les joints entre blocs et sur les vires.

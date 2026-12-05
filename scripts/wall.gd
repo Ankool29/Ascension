@@ -92,6 +92,7 @@ func _ready() -> void:
 	_build_coarse()
 	_build_fine()
 	_build_rings()
+	_build_grass()
 	var rm := SphereMesh.new()
 	rm.radius = 0.05
 	rm.height = 0.07
@@ -520,6 +521,7 @@ func _bake() -> void:
 	_gen_holds()
 	for i in hold_pos.size():
 		_apply_hold(i, 1.0)
+	_patina()
 	_col = _cbase.duplicate()
 	for i in hold_pos.size():
 		_place_hold(i)
@@ -529,6 +531,88 @@ func _bake() -> void:
 	_htex = ImageTexture.create_from_image(_himg)
 	_cimg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RGBA8, _col)
 	_ctex = ImageTexture.create_from_image(_cimg)
+
+
+const LICHEN := [Color(0.66, 0.68, 0.38), Color(0.58, 0.63, 0.55), Color(0.8, 0.55, 0.28)]
+var _clean := PackedByteArray()  # 1 là où les grimpeurs ont nettoyé la roche (autour des prises)
+
+
+## Patine du temps, par bandes réparties sur les cœurs : creux plus sombres, coulées sous les rebords,
+## lichens (vert-jaune, gris-vert, orange) sauf sur les prises, que les grimpeurs nettoient.
+func _patina() -> void:
+	_clean.resize(_w * _hh)
+	_clean.fill(0)
+	for i in hold_pos.size():
+		var c := _hx[i]
+		for j in range(maxi(0, int((c.y - 0.2 - FY0) / FSTEP)), mini(_hh, int((c.y + 0.1 - FY0) / FSTEP) + 1)):
+			for k in range(maxi(0, int((c.x - 0.22 + FX) / FSTEP)), mini(_w, int((c.x + 0.22 + FX) / FSTEP) + 1)):
+				_clean[j * _w + k] = 1
+	var bands := 32
+	_bands_c.resize(bands)
+	var task := WorkerThreadPool.add_group_task(_patina_band.bind(bands), bands)
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	_cbase = PackedByteArray()
+	for b in bands:
+		_cbase.append_array(_bands_c[b])
+	_bands_c.clear()
+	_clean = PackedByteArray()
+
+
+func _patina_band(b: int, bands: int) -> void:
+	var lich := FastNoiseLite.new()
+	lich.seed = 11
+	lich.frequency = 0.8
+	lich.fractal_octaves = 3
+	var j0 := _hh * b / bands
+	var j1 := _hh * (b + 1) / bands
+	var cc := _cbase.slice(j0 * _w * 4, j1 * _w * 4)
+	for i in range(2, _w - 2):
+		var x := -FX + i * FSTEP
+		# coulées : on remonte la colonne pour trouver le dernier rebord au-dessus (jusqu'à 80 cm)
+		var since := 99.0
+		var strength := 0.0
+		var jt := mini(_hh - 3, j1 + 32)
+		for j in range(jt, j0 - 1, -1):
+			if j < 3:
+				break
+			var a := j * _w + i
+			var drop := _h[a - _w] - _h[a + _w]
+			if drop > 0.03:
+				since = 0.0
+				strength = clampf(drop * 6.0, 0.0, 1.0)
+			else:
+				since += FSTEP
+			if j >= j1:
+				continue
+			var y := FY0 + j * FSTEP
+			var o := ((j - j0) * _w + i) * 4
+			var col := Color(cc[o] / 255.0, cc[o + 1] / 255.0, cc[o + 2] / 255.0)
+			# creux plus sombres, bosses un peu plus claires
+			var avg := (_h[a - 3] + _h[a + 3] + _h[a - 3 * _w] + _h[a + 3 * _w]) * 0.25 if j > 3 and j < _hh - 4 else _h[a]
+			col *= clampf(1.0 - (avg - _h[a]) * 6.0, 0.6, 1.08)
+			var clean := _clean[a] == 1
+			# coulée : traînées verticales sous le rebord
+			if not clean and since < 0.8:
+				var stripe := 0.5 + 0.5 * sin(x * 70.0 + sin(x * 13.0) * 3.0)
+				var st := strength * (1.0 - since / 0.8) * stripe
+				col = col.lerp(Color(0.36, 0.34, 0.31), st * 0.45)
+			# lichens en taches, bords irréguliers
+			if not clean:
+				var m := lich.get_noise_2d(x, y)
+				if m > 0.24:
+					var kind := 1 if m < 0.34 else 0
+					if m > 0.42 and fposmod(floor(x * 0.7) + floor(y * 0.5), 5.0) < 1.0:
+						kind = 2  # orange, rare
+					var edge := clampf((m - 0.24) * 10.0, 0.0, 1.0)
+					var dots := fposmod(sin(i * 12.9898 + j * 78.233) * 43758.5453, 1.0)
+					if dots < edge:
+						col = col.lerp(LICHEN[kind], 0.55)
+			cc[o] = int(clampf(col.r, 0.0, 1.0) * 255.0)
+			cc[o + 1] = int(clampf(col.g, 0.0, 1.0) * 255.0)
+			cc[o + 2] = int(clampf(col.b, 0.0, 1.0) * 255.0)
+	_bands_lock.lock()
+	_bands_c[b] = cc
+	_bands_lock.unlock()
 
 
 var _bands_h: Array = []
@@ -753,6 +837,72 @@ func _build_fine() -> void:
 		mi.material_override = _rock_mat
 		add_child(mi)
 		j0 = j1
+
+
+## Touffes d'herbe dans les diaclases, la fissure, les joints des blocs et sur les vires.
+func _build_grass() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31
+	var spots: Array[Vector2] = []
+	for k in JOINTS.size():
+		var y := 0.5
+		while y < 29.5:
+			if rng.randf() < 0.45:
+				spots.append(Vector2(joint_x(k, y), y))
+			y += rng.randf_range(0.4, 1.0)
+	var y2 := 21.6
+	while y2 < 27.4:
+		if rng.randf() < 0.5:
+			spots.append(Vector2(crack_x(y2) + rng.randf_range(-0.04, 0.04), y2))
+		y2 += rng.randf_range(0.3, 0.7)
+	for l: Vector3 in LEDGES:
+		for k in 9:
+			spots.append(Vector2(l.x + rng.randf_range(-0.45, 0.45) * l.z, l.y + 0.01))
+	for k in 2500:  # joints entre blocs
+		var x := rng.randf_range(-2.9, 2.9)
+		var y := rng.randf_range(0.3, 29.6)
+		if _facet(x, y).y < 0.012 and rng.randf() < 0.5:
+			spots.append(Vector2(x, y))
+	var keep: Array[Vector2] = []
+	for p in spots:
+		if _free(p.x, p.y, 0.12):
+			keep.append(p)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _tuft_mesh(rng)
+	mm.instance_count = keep.size()
+	for k in keep.size():
+		var p := keep[k]
+		var n := normal(p.x, p.y)
+		var up := (Vector3.UP * 0.75 + n * 0.45).normalized()
+		var side := up.cross(n).normalized()
+		if side.length() < 0.1:
+			side = Vector3.RIGHT
+		var b := Basis(side, up, side.cross(up)).rotated(up, rng.randf() * TAU) * rng.randf_range(0.7, 1.3)
+		mm.set_instance_transform(k, Transform3D(b, Vector3(p.x, p.y, depth(p.x, p.y) - 0.01)))
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = Toon.mat(Color.WHITE, 0.0, true)
+	add_child(mi)
+
+
+func _tuft_mesh(rng: RandomNumberGenerator) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 7:
+		var a := rng.randf() * TAU
+		var dir := Vector3(cos(a), 0.0, sin(a))
+		var h := rng.randf_range(0.14, 0.28)
+		var tip := dir * rng.randf_range(0.03, 0.08) + Vector3.UP * h
+		var side := dir.cross(Vector3.UP) * 0.009
+		var base := Color(0.25, 0.38, 0.18)
+		var top := Color(0.62, 0.7, 0.32)
+		for tri in [[-side, side, tip], [side, -side, tip]]:  # deux faces
+			for v in 3:
+				st.set_color(top if v == 2 else base)
+				st.add_vertex(tri[v])
+	st.generate_normals()
+	return st.commit()
 
 
 func _build_rings() -> void:

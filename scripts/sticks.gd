@@ -138,7 +138,8 @@ func _draw() -> void:
 		# repère du bas : maintenir le stick ici pour secouer le membre
 		var shake := climber != null and climber.shaking[i]
 		var sc := Color(1, 1, 1, 0.9) if shake else Color(1, 1, 1, 0.3)
-		draw_arc(c, r * 0.9, PI * 0.5 - 0.55, PI * 0.5 + 0.55, 16, sc, 7.0 if shake else 5.0, true)
+		var wide := 0.93 if i < 2 else 0.55  # bras : tout le bas du stick ; pieds : le bord du bas
+		draw_arc(c, r * 0.9, PI * 0.5 - wide, PI * 0.5 + wide, 20, sc, 7.0 if shake else 5.0, true)
 		draw_string(font, c + Vector2(-r * 0.2, -r * 0.55), LABELS[i], HORIZONTAL_ALIGNMENT_LEFT, -1,
 				int(r * 0.26), col)
 		var k := c + _val[i] * r

@@ -13,3 +13,5 @@
   poids réellement porté ; il est maintenant proportionnel à la charge. Jambes : seuil de fatigue relevé (0,4 → 0,5).
 - Corrigé : prises hors de portée immédiate mais atteignables en se redressant sur les jambes : elles s'allument et
   se saisissent (`_push_room`). Zone du stick des mains élargie vers le bas (repos 0,15, rayon 0,78), saisie à 30 cm.
+- Corrigé : secouer un bras demandait de trouver le bord exact du stick. Pour les bras, tout le bas du stick secoue
+  (0,25 s) ; pour les pieds, toujours le bord du bas.
