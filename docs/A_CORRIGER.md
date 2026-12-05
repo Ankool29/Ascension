@@ -34,3 +34,5 @@
   environ une prise sculptée par m² en plus des bords de blocs, bandes de 8 cm jusqu'à 32 m.
 - Corrigé : hors de la voie d'origine, presque pas d'appuis pour les pieds : on se pose maintenant partout (ETAPE15).
 - À voir sur téléphone : durée du premier lancement (calcul de toute la falaise, puis cache).
+- Corrigé : magnésie en gros pavés blancs : petite trace irrégulière de quelques centimètres (`_chalk_spot`).
+- Corrigé : arêtes peu visibles sur les pans lisses : trait plus épais et arêtes douces encrées (rock.gdshader).

@@ -1044,8 +1044,10 @@ func _place_hold(i: int) -> void:
 
 ## Couleur d'une prise : teinte de qualité, écaille repérée (rousse et fendue), magnésie sur le dessus.
 func _paint(i: int) -> void:
-	if hold_shape[i] == -2 or (hold_shape[i] == -1 and not hold_chalk[i]):
-		return  # bord de bloc ou appui de roche : la roche telle quelle (seule la magnésie se voit)
+	if hold_shape[i] < 0:  # bord de bloc ou appui de roche : la roche telle quelle, seule la magnésie se voit
+		if hold_chalk[i] and hold_alive[i]:
+			_chalk_spot(_hx[i], i)
+		return
 	var rr := _reach_of(i)
 	var c := _hx[i]
 	var i0 := maxi(0, int((c.x - rr - _x0) / FSTEP))
@@ -1072,12 +1074,29 @@ func _paint(i: int) -> void:
 			if hold_alive[i] and hold_q[i] == FRIABLE and hold_known[i] and s > 0.2 \
 					and absf(uv.y + 0.06 + 0.012 * sin(uv.x * 60.0)) < 0.012:
 				col = col * 0.35  # fente sous l'écaille
-			if hold_alive[i] and hold_chalk[i] and s > 0.3 and uv.y > -0.06:  # magnésie, en voile irrégulier
-				var m := 0.35 + 0.35 * fposmod(sin(k * 1.7 + j * 2.3) * 43758.5453, 1.0)
-				col = col.lerp(Color(0.95, 0.95, 0.93), m)
 			_col[o] = int(clampf(col.r, 0.0, 1.0) * 255.0)
 			_col[o + 1] = int(clampf(col.g, 0.0, 1.0) * 255.0)
 			_col[o + 2] = int(clampf(col.b, 0.0, 1.0) * 255.0)
+	if hold_alive[i] and hold_chalk[i]:
+		_chalk_spot(_hx[i] + Vector2(0.0, 0.01), i)
+
+
+## Magnésie : petite trace irrégulière (quelques centimètres) là où les doigts se posent, pas un pavé blanc.
+func _chalk_spot(c: Vector2, seed_i: int) -> void:
+	var i0 := maxi(0, int((c.x - 0.08 - _x0) / FSTEP))
+	var i1 := mini(_w - 1, int(ceil((c.x + 0.08 - _x0) / FSTEP)))
+	var j0 := maxi(0, int((c.y - 0.06 - FY0) / FSTEP))
+	var j1 := mini(_hh - 1, int(ceil((c.y + 0.04 - FY0) / FSTEP)))
+	for j in range(j0, j1 + 1):
+		for k in range(i0, i1 + 1):
+			var d := (Vector2(_x0 + k * FSTEP, FY0 + j * FSTEP) - c) / Vector2(0.065, 0.04)
+			var n := fposmod(sin(k * 12.9898 + j * 78.233 + seed_i) * 43758.5453, 1.0)
+			var m := (1.0 - smoothstep(0.4, 1.0, d.length() + (n - 0.5) * 0.5)) * (0.25 + 0.3 * n)
+			if m <= 0.0:
+				continue
+			var o := (j * _w + k) * 4
+			for ch in 3:
+				_col[o + ch] = int(lerpf(_col[o + ch], 240.0, m))
 
 
 func _upload_color() -> void:

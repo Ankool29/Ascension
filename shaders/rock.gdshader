@@ -46,8 +46,13 @@ void fragment() {
 	float h0 = texture(height_tex, UV).r;
 	vec2 t2 = step_m * 0.5;
 	float lap = (hx1 + hx0 - 2.0 * h0) / (t2.x * t2.x) + (hy1 + hy0 - 2.0 * h0) / (t2.y * t2.y);
-	float near = 1.0 - smoothstep(8.0, 22.0, length(VERTEX));
-	ink = max(ink, smoothstep(14.0, 32.0, abs(lap)) * near);
+	// même mesure sur deux pixels : trait un peu plus épais, et les arêtes douces (petits rebords) se voient aussi
+	float lap2 = (texture(height_tex, UV + vec2(texel.x * 2.0, 0.0)).r + texture(height_tex, UV - vec2(texel.x * 2.0, 0.0)).r
+			- 2.0 * h0) / (4.0 * t2.x * t2.x) + (texture(height_tex, UV + vec2(0.0, texel.y * 2.0)).r
+			+ texture(height_tex, UV - vec2(0.0, texel.y * 2.0)).r - 2.0 * h0) / (4.0 * t2.y * t2.y);
+	float near = 1.0 - smoothstep(8.0, 24.0, length(VERTEX));
+	float ridge = max(-lap, -lap2);  // arête qui avance : prise potentielle, trait plus marqué
+	ink = max(ink, max(smoothstep(14.0, 32.0, abs(lap)), smoothstep(6.0, 14.0, ridge)) * near);
 	c = mix(c, PAL_INK, ink * 0.75);
 	// granit plus chaud en bas, plus froid et clair en haut
 	float alt = clamp(wpos.y / 30.0, 0.0, 1.0);
