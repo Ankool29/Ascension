@@ -10,6 +10,7 @@ extends Node3D
 const TOP := 30.0
 const X_MIN := -8.0
 const X_MAX := 8.0
+const FLANK_X := 31.0  # la falaise reste de face jusque-là (grimpable), puis tourne
 const STEP := 0.2     # maille de la surface grossière (hors couloir)
 const STEP_Y := 0.1
 const FACET := Vector2(2.1, 1.0)   # grands blocs, plus larges que hauts
@@ -247,7 +248,7 @@ func base_depth(x: float, y: float) -> float:
 func _base_from(x: float, y: float, f: Vector3) -> float:
 	y = clampf(y, -2.0, TOP)
 	var d := _profile(y) + 0.3 * sin(x * 0.45 + y * 0.17) + noise.get_noise_2d(x, y) * 0.07 + f.x
-	var e := maxf(absf(x) - X_MAX, 0.0)  # hors des ±8 m, la paroi tourne vers l'arrière en flancs
+	var e := maxf(absf(x) - FLANK_X, 0.0)  # au-delà de la partie grimpable, la paroi tourne vers l'arrière en flancs
 	if e > 0.0:
 		d += -0.012 * e * e - 0.3 * e + noise.get_noise_2d(x * 0.25, y * 0.25) * 1.8 * minf(e / 6.0, 1.0)
 	if f.y < 0.025:  # joint entre deux blocs
@@ -356,7 +357,8 @@ func _gen_holds() -> void:
 			var py := 0.4 + m * 0.4 + r.randf_range(-0.1, 0.1)
 			if r.randf() > _fill_chance(px, py) or px < lo or px > hi:
 				continue
-			if _free(px, py, 0.5) and not _in_ledge(px, py) and not (in_crack(py) and absf(px - crack_x(py)) < 0.3):
+			if _free(px, py, 0.5 if absf(px) <= 1.65 else 0.3) and not _in_ledge(px, py) \
+					and not (in_crack(py) and absf(px - crack_x(py)) < 0.3):
 				var q := BONNE if r.randf() < 0.6 else MOYENNE
 				if py > 17.0 and py < 22.0:
 					q = BONNE
@@ -381,20 +383,20 @@ func _smooth(x: float, y: float) -> float:
 func _fill_chance(x: float, y: float) -> float:
 	if absf(x) <= 1.65:
 		return 1.0  # la voie d'origine
-	var p := 0.5
+	var p := 0.8
 	if y > 12.0 and y < 17.0:
-		p = 0.22  # dalle : surtout de l'adhérence
+		p = 0.45  # dalle : moins de prises, de l'adhérence
 	elif y > 17.0 and y < 22.0:
-		p = 0.6   # dévers : prises franches
+		p = 0.85  # dévers : prises franches
 	for k in JOINTS.size():
 		if absf(x - joint_x(k, y)) < 0.6:
-			p = maxf(p, 0.85)  # le long des diaclases
+			p = 1.0  # le long des diaclases
 	var sm := _smooth(x, y)
 	if sm > 0.18:
 		p *= 0.04
 	elif sm > 0.08:
 		p *= 0.4
-	return p * clampf(1.0 - maxf(absf(x) - X_MAX, 0.0) / 30.0, 0.4, 1.0)
+	return p
 
 
 ## Aucune prise à moins de r de (x, y).
@@ -1013,11 +1015,13 @@ func _build_coarse() -> void:
 	rock_color(0.0, 0.0, 0.0)  # prépare le bruit des lichens avant les fils de calcul
 	_build_strip(-STRIP_IN, STRIP_IN, 1.0, 0.05, 0.1)
 	for side in [-1.0, 1.0]:
-		_build_strip(STRIP_IN - 0.3, STRIP_OUT, side, 0.12, 0.25)
+		_build_strip(STRIP_IN - 0.3, STRIP_MID, side, 0.08, 0.16)
+		_build_strip(STRIP_MID - 0.3, STRIP_OUT, side, 0.14, 0.28)
 	_build_summit()
 
 
 const STRIP_IN := 14.0
+const STRIP_MID := 32.0
 const STRIP_OUT := 56.0
 const STRIP_Y0 := -2.0
 

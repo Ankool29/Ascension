@@ -347,7 +347,7 @@ func _update_camera(delta: float) -> void:
 	_focus = _focus.lerp(target, minf(1.0, 4.0 * delta))
 	var dir := Vector3(sin(y) * cos(p), sin(p), cos(y) * cos(p))
 	var pos := _focus + dir * d
-	if pos.y < Wall.TOP and pos.x > Wall.X_MIN and pos.x < Wall.X_MAX and pos.z > mountain.zf(pos.x) - 3.0:
+	if pos.y < Wall.TOP and pos.x > -Wall.FLANK_X and pos.x < Wall.FLANK_X and pos.z > mountain.zf(pos.x) - 3.0:
 		pos.z = maxf(pos.z, wall.depth(pos.x, maxf(pos.y, 0.0)) + 0.7)
 	# le décalage vertical de l'image (v_offset) abaisse aussi le point de vue : on reste au-dessus du sol
 	pos.y = maxf(pos.y, mountain.height(pos.x, pos.z) + 0.5 + d * 0.22 * (1.0 - k * 0.6))

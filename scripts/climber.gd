@@ -963,7 +963,7 @@ func _ragdoll(delta: float) -> void:
 			if q.y < 0.04:
 				q.y = 0.04
 				_pp[k] = _pp[k].lerp(Vector3(q.x, _pp[k].y, q.z), 0.3)  # frottement au sol
-			if q.y < Wall.TOP and q.x > Wall.X_MIN and q.x < Wall.X_MAX:
+			if q.y < Wall.TOP and q.x > -Wall.FLANK_X and q.x < Wall.FLANK_X:
 				var s := wall.depth(q.x, q.y) + 0.06
 				if q.z < s:
 					q.z = s

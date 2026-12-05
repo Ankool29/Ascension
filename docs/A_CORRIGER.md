@@ -29,3 +29,6 @@
   cartes et rendue par le même shader que le couloir.
 - À voir sur téléphone : temps de calcul de la fenêtre (quelques secondes ici sur 2 cœurs) et du chargement.
 - Robot de test : bloqué vers 1,3 m sur la nouvelle paroi (limite connue du robot, la voie centrale reste garnie).
+- Corrigé : hors de la voie d'origine, la falaise tournait déjà de côté dès 8 m (grimpeur de travers, roche floue
+  dans l'ombre) et les prises sculptées étaient rares (étouffées par les bords de blocs) : falaise de face sur ±31 m,
+  environ une prise sculptée par m² en plus des bords de blocs, bandes de 8 cm jusqu'à 32 m.
