@@ -816,6 +816,8 @@ func _build_fine() -> void:
 	_rock_mat.set_shader_parameter("origin", Vector2(-FX, FY0))
 	_rock_mat.set_shader_parameter("extent", Vector2((_w - 1) * FSTEP, (_hh - 1) * FSTEP))
 	_rock_mat.set_shader_parameter("texel", Vector2(1.0 / (_w - 1), 1.0 / (_hh - 1)))
+	_rock_mat.set_shader_parameter("rock_tex", preload("res://textures/rock_diff.jpg"))
+	_rock_mat.set_shader_parameter("rock_nor", preload("res://textures/rock_nor.jpg"))
 	var j0 := 0
 	while j0 < _hh - 1:
 		var j1 := mini(j0 + CHUNK_ROWS, _hh - 1)

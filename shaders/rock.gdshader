@@ -11,6 +11,13 @@ uniform vec2 origin;  // coin bas-gauche du couloir (m)
 uniform vec2 extent;  // taille du couloir (m)
 uniform vec2 texel;   // un pixel, en coordonnées de texture
 uniform vec3 shadow_tint = vec3(0.42, 0.47, 0.64);  // ombres bleutées
+// matière photographiée (Poly Haven, CC0) : grain et relief fin de la roche, à deux échelles contre la répétition
+uniform sampler2D rock_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D rock_nor : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform vec3 rock_mean = vec3(0.557, 0.488, 0.396);
+uniform float tex_scale = 0.45;    // répétitions par mètre
+uniform float tex_strength = 0.85; // part du grain photographié dans la couleur
+uniform float nor_strength = 0.8;
 varying vec3 wpos;
 
 float hash(vec2 p) {
@@ -39,11 +46,23 @@ void fragment() {
 	vec2 step_m = texel * extent * 2.0;
 	vec2 grad = vec2((hx1 - hx0) / step_m.x, (hy1 - hy0) / step_m.y);
 	vec3 n = normalize(vec3(-grad, 1.0));
-	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	// relief fin de la photo, posé sur la forme des blocs
+	vec2 tuv = wpos.xy * tex_scale;
+	vec2 tuv2 = wpos.xy * tex_scale * 0.37 + vec2(0.31, 0.67);
+	vec3 nm = mix(texture(rock_nor, tuv).rgb, texture(rock_nor, tuv2).rgb, 0.35) * 2.0 - 1.0;
+	nm.xy *= nor_strength;
+	vec3 t = normalize(vec3(1.0, 0.0, 0.0) - n * n.x);
+	vec3 bt = cross(n, t);
+	vec3 nd = normalize(t * nm.x + bt * nm.y + n * max(nm.z, 0.2));
+	NORMAL = normalize((VIEW_MATRIX * vec4(nd, 0.0)).xyz);
 	vec3 c = texture(color_tex, UV).rgb;
+	// grain de la roche : rapport à la teinte moyenne de la photo, à moitié désaturé pour garder notre granit
+	vec3 tx = mix(texture(rock_tex, tuv).rgb, texture(rock_tex, tuv2).rgb, 0.35) / rock_mean;
+	float tl = dot(tx, vec3(0.333));
+	c *= mix(vec3(1.0), mix(vec3(tl), tx, 0.35), tex_strength);
 	// touches de peinture : deux échelles de bruit, posterisées
-	float b = vnoise(wpos.xy * vec2(2.5, 6.0)) * 0.6 + vnoise(wpos.xy * 11.0 + 7.0) * 0.4;
-	c *= 0.9 + 0.1 * floor(b * 3.0 + 0.5) / 1.5;
+	float b = vnoise(wpos.xy * vec2(1.2, 2.5));
+	c *= 0.94 + 0.06 * floor(b * 3.0 + 0.5) / 1.5;
 	// liseré clair sur les dessus (rebords, prises)
 	c = mix(c, vec3(0.86, 0.82, 0.74), smoothstep(0.45, 0.7, n.y) * 0.45);
 	// encre dans les ruptures de pente (sous les arêtes, joints), plus fine et estompée au loin
