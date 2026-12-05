@@ -25,3 +25,5 @@
 - À voir sur téléphone : temps de chargement (relief lointain, sapins) et fluidité des tuiles fines.
 - Corrigé : démarcation entre le couloir grimpable et le reste de la paroi : bandes et flancs ont la même couleur
   (blocs, joints, lichens via `rock_color`) et le même rendu que le couloir. De très loin, le couloir reste un peu plus marqué.
+- Corrigé : la limite restait visible (couleurs aux sommets, floues) : toute la falaise est maintenant cuite en
+  cartes et rendue par le même shader que le couloir.

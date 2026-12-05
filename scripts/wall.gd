@@ -169,15 +169,24 @@ func _build_facets() -> void:
 	_sc = r[0]
 	_snx = r[1]
 	_sny = r[2]
+	# au-delà de ±11 m (flancs) : autre semis, assez large pour toute la falaise
+	rng.seed = 78
+	_ofc = _cells(FACET, rng, 1.0, OUT_X0, -OUT_X0)
+	_osc = _cells(SUBFACET, rng, 0.35, OUT_X0, -OUT_X0)
 
 
-func _cells(size: Vector2, rng: RandomNumberGenerator, amp: float) -> Array:
+const OUT_X0 := -62.0
+var _ofc: Array
+var _osc: Array
+
+
+func _cells(size: Vector2, rng: RandomNumberGenerator, amp: float, xa := X_MIN - 5.0, xb := X_MAX + 5.0) -> Array:
 	var data := PackedFloat32Array()
-	var nx := int((X_MAX - X_MIN + 10.0) / size.x) + 2
+	var nx := int((xb - xa) / size.x) + 2
 	var ny := int((TOP + 5.0) / size.y) + 2
 	for j in ny:
 		for i in nx:
-			var cx := X_MIN - 5.0 + (i + rng.randf_range(0.1, 0.9)) * size.x
+			var cx := xa + (i + rng.randf_range(0.1, 0.9)) * size.x
 			var cy := FGRID0.y + (j + rng.randf_range(0.1, 0.9)) * size.y
 			var a := 0.08
 			if cy > 12.0 and cy < 17.0:
@@ -192,8 +201,9 @@ func _cells(size: Vector2, rng: RandomNumberGenerator, amp: float) -> Array:
 
 ## Valeur d'une grille de cellules en (x, y) : [relief, distance au bord (sans unité), index de la cellule].
 ## Près du bord, le relief passe d'une cellule à l'autre sur quelques centimètres (arête franche mais sans escalier).
-static func _cell_at(data: PackedFloat32Array, nx: int, ny: int, size: Vector2, x: float, y: float) -> Vector3:
-	var fi := int(floor((x - X_MIN + 5.0) / size.x))
+static func _cell_at(data: PackedFloat32Array, nx: int, ny: int, size: Vector2, x: float, y: float,
+		xa := X_MIN - 5.0) -> Vector3:
+	var fi := int(floor((x - xa) / size.x))
 	var fj := int(floor((y - FGRID0.y) / size.y))
 	var d1 := INF
 	var d2 := INF
@@ -224,6 +234,10 @@ static func _cell_at(data: PackedFloat32Array, nx: int, ny: int, size: Vector2, 
 
 ## Bloc sous (x, y) : [relief des blocs et facettes, distance au joint du bloc (m), index du bloc].
 func _facet(x: float, y: float) -> Vector3:
+	if absf(x) > 11.0:
+		var ob := _cell_at(_ofc[0], _ofc[1], _ofc[2], FACET, x, y, OUT_X0)
+		var os := _cell_at(_osc[0], _osc[1], _osc[2], SUBFACET, x, y, OUT_X0)
+		return Vector3(ob.x + os.x, ob.y, ob.z + 100000.0)
 	var big := _cell_at(_fc, _fnx, _fny, FACET, x, y)
 	var sub := _cell_at(_sc, _snx, _sny, SUBFACET, x, y)
 	return Vector3(big.x + sub.x, big.y, big.z)
@@ -761,8 +775,8 @@ var _lich: FastNoiseLite
 
 ## Couleur du granit hors du couloir, même recette que la carte de couleur du couloir (nuance par bloc, joints,
 ## diaclases, fissure, lichens), pour que toute la paroi ait le même dessin. fx : x des blocs (flancs : bord répété).
-## Les traits (joints des blocs, diaclases) sont élargis à la maille du maillage pour rester visibles de loin.
-func rock_color(x: float, y: float, fx: float) -> Color:
+## Les traits (joints des blocs, diaclases) ont au moins la largeur d'un texel (st).
+func rock_color(x: float, y: float, fx: float, st := 0.025) -> Color:
 	if _lich == null:
 		_lich = FastNoiseLite.new()
 		_lich.seed = 11
@@ -771,10 +785,10 @@ func rock_color(x: float, y: float, fx: float) -> Color:
 	var f := _facet(fx, y)
 	var hsh := fposmod(sin(f.z * 12.9898) * 43758.5453, 1.0)
 	var g := 0.94 + 0.12 * hsh
-	if f.y < 0.09:
-		g *= 0.72
+	if f.y < maxf(0.02, st * 0.6):
+		g *= 0.75
 	for k in JOINTS.size():
-		if absf(x - joint_x(k, y)) < 0.12:
+		if absf(x - joint_x(k, y)) < maxf(0.04, st):
 			g *= 0.55
 	var warm := 0.04 * (hsh - 0.5)
 	var col := Color(GRANITE.r * g * (1.0 + warm), GRANITE.g * g, GRANITE.b * g * (1.0 - warm))
@@ -787,83 +801,91 @@ func rock_color(x: float, y: float, fx: float) -> Color:
 	return col
 
 
-## Surface grossière hors du couloir (deux bandes, qui passent un peu sous la surface fine).
+## Hors du couloir : même rendu que le couloir (rock.gdshader, carte de hauteur et de couleur cuites), sans prises,
+## en bandes de chaque côté : fines (5 cm) jusqu'à 14 m, plus grossières (12 cm) sur les flancs qui tournent.
 func _build_coarse() -> void:
+	rock_color(0.0, 0.0, 0.0)  # prépare le bruit des lichens avant les fils de calcul
 	for side in [-1.0, 1.0]:
-		var x0: float = X_MIN if side < 0.0 else FX - 0.2
-		var x1: float = -FX + 0.2 if side < 0.0 else X_MAX
-		var nx := int(round((x1 - x0) / STEP)) + 1
-		var ny := int((TOP + 1.0) / STEP_Y) + 1
-		var verts := PackedVector3Array()
-		var norms := PackedVector3Array()
-		var cols := PackedColorArray()
-		var idx := PackedInt32Array()
-		for j in ny:
-			var y := minf(-1.0 + j * STEP_Y, TOP)
-			for i in nx:
-				var x := x0 + i * STEP
-				var inside := absf(x) < FX
-				verts.append(Vector3(x, y, base_depth(x, y) - (0.03 if inside else 0.0)))
-				cols.append(rock_color(x, y, x))  # même dessin que le couloir
-		for j in ny:  # normales tirées de la grille elle-même
-			for i in nx:
-				var a := verts[j * nx + mini(i + 1, nx - 1)] - verts[j * nx + maxi(i - 1, 0)]
-				var b := verts[mini(j + 1, ny - 1) * nx + i] - verts[maxi(j - 1, 0) * nx + i]
-				norms.append(a.cross(b).normalized())
-		for j in ny - 1:
-			for i in nx - 1:
-				var a := j * nx + i
-				var c := a + nx
-				idx.append_array([a, c, a + 1, c, c + 1, a + 1])
-		var arr := []
-		arr.resize(Mesh.ARRAY_MAX)
-		arr[Mesh.ARRAY_VERTEX] = verts
-		arr[Mesh.ARRAY_NORMAL] = norms
-		arr[Mesh.ARRAY_COLOR] = cols
-		arr[Mesh.ARRAY_INDEX] = idx
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		var mi := MeshInstance3D.new()
-		mi.mesh = mesh
-		mi.material_override = Toon.terrain(0.0, 0.0, true)
-		add_child(mi)
-	_build_flanks()
+		_build_strip(FX - 0.2, STRIP_IN, side, 0.05, 0.1)
+		_build_strip(STRIP_IN - 0.3, STRIP_OUT, side, 0.12, 0.25)
 	_build_summit()
+
+
+const STRIP_IN := 14.0
+const STRIP_OUT := 56.0
+const STRIP_Y0 := -2.0
 
 
 ## Hors des ±8 m, la paroi tourne vers l'arrière en flancs de montagne (le couloir devient une proue).
 func flank_depth(x: float, y: float) -> float:
 	var e := maxf(absf(x) - X_MAX, 0.0)
-	var d := base_depth(clampf(x, X_MIN, X_MAX), y)
-	return d - 0.012 * e * e - 0.3 * e + noise.get_noise_2d(x * 0.25, y * 0.25) * 1.8 * minf(e / 6.0, 1.0)
+	return base_depth(x, y) - 0.012 * e * e - 0.3 * e + noise.get_noise_2d(x * 0.25, y * 0.25) * 1.8 * minf(e / 6.0, 1.0)
 
 
-func _build_flanks() -> void:
-	for side in [-1.0, 1.0]:
-		var nx := 160
-		var ny := int((TOP + 2.0) / 0.25) + 1
-		var verts := PackedVector3Array()
-		var idx := PackedInt32Array()
-		for j in ny:
-			var y := minf(-2.0 + j * 0.25, TOP)
-			for i in nx:
-				var e := i * 0.3
-				var x: float = (X_MIN + 0.2 - e) if side < 0.0 else (X_MAX - 0.2 + e)
-				verts.append(Vector3(x, y, flank_depth(x, y)))
-		var cols := PackedColorArray()
-		for v in verts:
-			cols.append(rock_color(v.x, v.y, clampf(v.x, X_MIN, X_MAX)))
-		for j in ny - 1:
-			for i in nx - 1:
-				var a := j * nx + i
-				var c := a + nx
-				if side > 0.0:
-					idx.append_array([a, c, a + 1, c, c + 1, a + 1])
-				else:
-					idx.append_array([a, a + 1, c, c, a + 1, c + 1])
-		var mi := _terrain_mesh(verts, idx, Color(), cols)
-		mi.material_override = Toon.terrain(0.0, 0.0, true)
-		add_child(mi)
+## Une bande de paroi de |x| = a à |x| = b du côté donné : cartes cuites en parallèle, grille déplacée par le shader.
+func _build_strip(a: float, b: float, side: float, st: float, vst: float) -> void:
+	var x0: float = a if side > 0.0 else -b
+	var w := int(ceil((b - a) / st)) + 1
+	var hh := int(ceil((TOP + 0.5 - STRIP_Y0) / st)) + 1
+	var hs := PackedFloat32Array()
+	hs.resize(w * hh)
+	var cs := PackedByteArray()
+	cs.resize(w * hh * 4)
+	var bands := 16
+	var job := func(k: int) -> void:
+		for j in range(hh * k / bands, hh * (k + 1) / bands):
+			var y := STRIP_Y0 + j * st
+			for i in w:
+				var x := x0 + i * st
+				var o := j * w + i
+				hs[o] = flank_depth(x, minf(y, TOP)) - (0.03 if absf(x) < FX else 0.0)
+				var c := rock_color(x, y, x, st)
+				cs[o * 4] = int(clampf(c.r, 0.0, 1.0) * 255.0)
+				cs[o * 4 + 1] = int(clampf(c.g, 0.0, 1.0) * 255.0)
+				cs[o * 4 + 2] = int(clampf(c.b, 0.0, 1.0) * 255.0)
+				cs[o * 4 + 3] = 255
+	var task := WorkerThreadPool.add_group_task(job, bands)
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	var himg := Image.create_from_data(w, hh, false, Image.FORMAT_RF, hs.to_byte_array())
+	himg.convert(Image.FORMAT_RH)
+	var cimg := Image.create_from_data(w, hh, false, Image.FORMAT_RGBA8, cs)
+	cimg.generate_mipmaps()
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/rock.gdshader")
+	m.set_shader_parameter("height_tex", ImageTexture.create_from_image(himg))
+	m.set_shader_parameter("color_tex", ImageTexture.create_from_image(cimg))
+	m.set_shader_parameter("origin", Vector2(x0, STRIP_Y0))
+	m.set_shader_parameter("extent", Vector2((w - 1) * st, (hh - 1) * st))
+	m.set_shader_parameter("texel", Vector2(1.0 / (w - 1), 1.0 / (hh - 1)))
+	m.set_shader_parameter("cut_y", TOP + 0.03)
+	var nx := int(ceil((w - 1) * st / vst)) + 1
+	var ny := int(ceil((hh - 1) * st / vst)) + 1
+	var verts := PackedVector3Array()
+	var idx := PackedInt32Array()
+	for j in ny:
+		for i in nx:
+			verts.append(Vector3(minf(x0 + i * vst, x0 + (w - 1) * st), minf(STRIP_Y0 + j * vst, STRIP_Y0 + (hh - 1) * st), 0.0))
+	for j in ny - 1:
+		for i in nx - 1:
+			var p := j * nx + i
+			var c := p + nx
+			idx.append_array([p, c, p + 1, c, c + 1, p + 1])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var zmin := INF
+	var zmax := -INF
+	for v in hs:
+		zmin = minf(zmin, v)
+		zmax = maxf(zmax, v)
+	mesh.custom_aabb = AABB(Vector3(x0, STRIP_Y0, zmin - 0.5), Vector3((w - 1) * st, (hh - 1) * st, zmax - zmin + 1.0))
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = m
+	add_child(mi)
 
 
 ## Plateau du sommet : part du bord de la paroi (petite corniche) et monte doucement vers l'arrière.
