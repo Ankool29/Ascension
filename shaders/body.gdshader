@@ -3,6 +3,7 @@
 // Cel shading à deux tons avec ombres bleutées, comme toon.gdshader.
 shader_type spatial;
 render_mode specular_disabled;
+#include "res://shaders/style.gdshaderinc"
 
 uniform vec4 skin : source_color = vec4(0.88, 0.68, 0.54, 1.0);
 uniform vec4 jacket : source_color = vec4(0.17, 0.38, 0.6, 1.0);
@@ -37,7 +38,5 @@ void fragment() {
 }
 
 void light() {
-	float nd = dot(NORMAL, LIGHT);
-	float lit = smoothstep(0.0, 0.06, nd) * smoothstep(0.35, 0.5, ATTENUATION);
-	DIFFUSE_LIGHT += mix(vec3(0.42, 0.47, 0.64), vec3(1.0), lit) * LIGHT_COLOR / PI;
+	DIFFUSE_LIGHT += st_light(dot(NORMAL, LIGHT), ATTENUATION) * LIGHT_COLOR / PI;
 }

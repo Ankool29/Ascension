@@ -1,4 +1,4 @@
-# Étape 13 — un seul style, façon Cairn, et une vraie démarche (à valider)
+# Étape 13 — un seul style, façon Cairn, et une vraie démarche (validée)
 
 ## Constat
 - Trois rendus qui ne se parlent pas : paroi (photo de granit + encre), terrain (photos d'herbe et d'éboulis),
@@ -27,3 +27,9 @@
 ## Comment tester
 - Marcher de la vallée au pied de la paroi, grimper, puis regarder la montagne : tout doit sembler sortir
   du même dessin.
+
+## Fait
+- Photos retirées ; palette, touches peintes, encre et lumière communes dans `shaders/style.gdshaderinc`.
+- Roche du couloir et roche du terrain (flancs, montagne, blocs) : même granit, mêmes ombres ; herbe en taches,
+  gravier semé de cailloux, neige.
+- Démarche à pieds posés, bassin, épaules, bras, respiration et petits pas à l'arrêt.

@@ -3,6 +3,7 @@
 // au-delà de 1, l'excédent brille (prises surlignées).
 shader_type spatial;
 render_mode specular_disabled;
+#include "res://shaders/style.gdshaderinc"
 
 uniform vec4 albedo : source_color = vec4(1.0);
 uniform bool use_vertex_color = false;
@@ -46,8 +47,7 @@ void fragment() {
 }
 
 void light() {
-	float nd = dot(NORMAL, LIGHT);
-	float lit = smoothstep(0.0, 0.06, nd) * smoothstep(0.35, 0.5, ATTENUATION);
-	// ombres bleutées, comme la roche
-	DIFFUSE_LIGHT += mix(vec3(0.42, 0.47, 0.64) * (shade / 0.5), vec3(1.0), lit) * LIGHT_COLOR / PI;
+	// ombre bleutée commune ; shade < 0,5 : ombre plus profonde
+	vec3 l = st_light(dot(NORMAL, LIGHT), ATTENUATION);
+	DIFFUSE_LIGHT += mix(PAL_SHADOW * (shade / 0.5), vec3(1.0), (l - PAL_SHADOW) / (vec3(1.0) - PAL_SHADOW)) * LIGHT_COLOR / PI;
 }

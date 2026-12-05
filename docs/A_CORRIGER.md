@@ -20,5 +20,6 @@
 - À corriger : limite de couleur de fatigue dentelée en haut des cuisses.
 - Corrigé : le décalage vertical de la caméra (grimpeur en haut de l'écran) l'abaissait sous le sol (aplat pâle
   et bandes sous le grimpeur).
-- À corriger : en marche sur une pente en travers, les jambes se plient de côté ; marche encore simple.
+- Corrigé : marche de robot (pieds qui glissent, corps raide) : démarche à pieds posés.
+- À voir : pente en travers à pied (genoux).
 - À voir sur téléphone : temps de chargement (relief lointain, sapins) et fluidité des tuiles fines.

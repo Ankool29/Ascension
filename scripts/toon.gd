@@ -18,14 +18,10 @@ static func mat(color: Color, outline := 0.0, vertex_color := false) -> ShaderMa
 	return m
 
 
-## Terrain texturé (herbe, éboulis, roche selon COLOR et la pente) : sol, plateau, flancs, blocs.
+## Terrain dessiné (herbe, éboulis, roche, neige selon COLOR et la pente) : sol, plateau, flancs, blocs.
 static func terrain(moss := 0.0, outline := 0.0) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = preload("res://shaders/terrain.gdshader")
-	m.set_shader_parameter("grass_tex", preload("res://textures/grass_diff.jpg"))
-	m.set_shader_parameter("scree_tex", preload("res://textures/scree_diff.jpg"))
-	m.set_shader_parameter("rock_tex", preload("res://textures/rock_diff.jpg"))
-	m.set_shader_parameter("rock_nor", preload("res://textures/rock_nor.jpg"))
 	m.set_shader_parameter("moss", moss)
 	if outline > 0.0:
 		var o := ShaderMaterial.new()

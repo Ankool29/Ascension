@@ -102,7 +102,7 @@ func _weights(x: float, y: float, z: float, up: float) -> Color:
 			* smoothstep(0.55, 0.75, up)
 	var scree := clampf((noise.get_noise_2d(x * 0.05 + 30.0, z * 0.05) - 0.2) / 0.2, 0.0, 1.0)
 	scree = maxf(scree, smoothstep(250.0, 420.0, y))  # au-dessus de l'alpage
-	if z < 6.0 and z > zf(x) - 1.0 and absf(x) < 60.0:
+	if z < zf(x) + 5.0 and z > zf(x) - 1.0 and absf(x) < 60.0:
 		scree = maxf(scree, 0.8)  # pied de la paroi
 	var rock := smoothstep(450.0, 650.0, y) * 0.6
 	var grass := 1.0 - maxf(scree, rock)

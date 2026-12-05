@@ -27,7 +27,7 @@ const GRIP := [1.0, 0.8, 0.85, 2.2]  # une prise moyenne fatigue comme si elle p
 ## une friable ressemble à une bonne prise tant qu'on ne l'a pas repérée.
 const Q_TINT := [1.12, 0.9, 1.12, 1.15]
 const FRIABLE_SEEN := Color(1.1, 0.8, 0.66)  # roche plus rousse : écaille repérée
-const GRANITE := Color(0.53, 0.525, 0.505)
+const GRANITE := Color(0.56, 0.545, 0.51)  # PAL_ROCK de style.gdshaderinc
 ## Formes des prises sculptées.
 enum { S_BAC, S_ARETE, S_ECAILLE, S_REGLETTE, S_CRISTAL, S_PINCEE }
 ## Relief de chaque forme : saillie, demi-largeur, hauteur sous le bord, retombée au-dessus (m).
@@ -534,7 +534,7 @@ func _bake() -> void:
 	_ctex = ImageTexture.create_from_image(_cimg)
 
 
-const LICHEN := [Color(0.66, 0.68, 0.38), Color(0.58, 0.63, 0.55), Color(0.8, 0.55, 0.28)]
+const LICHEN := [Color(0.6, 0.63, 0.45), Color(0.55, 0.6, 0.56), Color(0.7, 0.57, 0.42)]  # tons sourds
 var _clean := PackedByteArray()  # 1 là où les grimpeurs ont nettoyé la roche (autour des prises)
 
 
@@ -891,8 +891,6 @@ func _build_fine() -> void:
 	_rock_mat.set_shader_parameter("origin", Vector2(-FX, FY0))
 	_rock_mat.set_shader_parameter("extent", Vector2((_w - 1) * FSTEP, (_hh - 1) * FSTEP))
 	_rock_mat.set_shader_parameter("texel", Vector2(1.0 / (_w - 1), 1.0 / (_hh - 1)))
-	_rock_mat.set_shader_parameter("rock_tex", preload("res://textures/rock_diff.jpg"))
-	_rock_mat.set_shader_parameter("rock_nor", preload("res://textures/rock_nor.jpg"))
 	_rock_mat.set_shader_parameter("cut_y", TOP + 0.03)
 	var j0 := 0
 	while j0 < _hh - 1:
