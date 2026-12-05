@@ -1,6 +1,6 @@
 // Granit du couloir, dans l'esprit de Cairn : une grille plane déplacée par la carte de hauteur (blocs et prises),
 // colorée par la carte de couleur, rendue en cel shading à trois tons avec des ombres bleutées,
-// des traits d'encre dans les ruptures de pente, un liseré clair sur les dessus (les prises se lisent)
+// des traits d'encre dans les ruptures de pente et sur les arêtes (courbure), un liseré clair sur les dessus (les prises se lisent)
 // et des touches peintes à larges taches (style commun : style.gdshaderinc).
 shader_type spatial;
 render_mode specular_disabled;
@@ -12,11 +12,12 @@ uniform vec2 origin;  // coin bas-gauche du couloir (m)
 uniform vec2 extent;  // taille du couloir (m)
 uniform vec2 texel;   // un pixel, en coordonnées de texture
 uniform float cut_y = 1000.0;
-uniform float edge_fade = 0.0;  // fenêtre sculptée : bords fondus (tramés) dans la paroi derrière  // rien au-dessus du plateau du sommet
+uniform vec4 hole = vec4(0.0);  // (x0, y0, x1, y1) : laissé au maillage fin qui suit le grimpeur
 varying vec3 wpos;
 
 void vertex() {
-	vec2 uv = (VERTEX.xy - origin) / extent;
+	vec2 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xy;  // le maillage fin se déplace : on lit la carte au point du monde
+	vec2 uv = (w - origin) / extent;
 	VERTEX.z = textureLod(height_tex, uv, 0.0).r;
 	UV = uv;
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -28,10 +29,7 @@ void fragment() {
 	float hy1 = texture(height_tex, UV + vec2(0.0, texel.y)).r;
 	float hy0 = texture(height_tex, UV - vec2(0.0, texel.y)).r;
 	if (wpos.y > cut_y) discard;
-	if (edge_fade > 0.0) {
-		float lx = min(UV.x, 1.0 - UV.x) * extent.x;
-		if (smoothstep(0.0, edge_fade, lx) < st_hash(floor(FRAGCOORD.xy))) discard;
-	}
+	if (hole.z > hole.x && wpos.x > hole.x && wpos.x < hole.z && wpos.y > hole.y && wpos.y < hole.w) discard;
 	vec2 step_m = texel * extent * 2.0;
 	vec2 grad = vec2((hx1 - hx0) / step_m.x, (hy1 - hy0) / step_m.y);
 	vec3 n = normalize(vec3(-grad, 1.0));
@@ -43,7 +41,14 @@ void fragment() {
 	// encre dans les ruptures de pente (sous les arêtes, joints), plus fine et estompée au loin
 	float steep = length(grad);
 	float ink = smoothstep(2.6, 4.2, steep) * (1.0 - smoothstep(6.0, 16.0, length(VERTEX)));
-	c = mix(c, PAL_INK, ink * 0.65);
+	// traits fins d'encre sur les arêtes et dans les creux (courbure de la roche), comme dans Cairn :
+	// les rebords se lisent et la voie se devine
+	float h0 = texture(height_tex, UV).r;
+	vec2 t2 = step_m * 0.5;
+	float lap = (hx1 + hx0 - 2.0 * h0) / (t2.x * t2.x) + (hy1 + hy0 - 2.0 * h0) / (t2.y * t2.y);
+	float near = 1.0 - smoothstep(8.0, 22.0, length(VERTEX));
+	ink = max(ink, smoothstep(14.0, 32.0, abs(lap)) * near);
+	c = mix(c, PAL_INK, ink * 0.75);
 	// granit plus chaud en bas, plus froid et clair en haut
 	float alt = clamp(wpos.y / 30.0, 0.0, 1.0);
 	c *= mix(vec3(1.04, 1.0, 0.94), vec3(0.98, 1.0, 1.05), alt);

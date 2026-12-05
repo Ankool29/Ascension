@@ -40,3 +40,6 @@
 - Bords de blocs non peints, beaucoup moins de prises taillées (voie d'origine 35 %, ailleurs 4 à 30 %),
   écailles friables plus rares.
 - Robot naïf : monte d'environ 4 m en 30 s au centre et à 10 m, fatigue vers 20 %.
+- Falaise sculptée calculée une seule fois (±30 m) et gardée en cache sur le téléphone : plus d'attente quand on se
+  déplace ; premier lancement plus long (ici 56 s sur 2 cœurs), ensuite chargement plus rapide qu'avant.
+- Traits d'encre fins sur les arêtes et dans les creux (courbure de la roche) pour lire les rebords.

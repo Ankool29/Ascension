@@ -510,7 +510,7 @@ func _standing() -> bool:
 
 func _process(delta: float) -> void:
 	_t += delta
-	wall.track(B.x)
+	wall.track(B.x, B.y)
 	if wall.version != _wall_v:  # la fenêtre a bougé : retrouver les prises tenues
 		_wall_v = wall.version
 		for i in 4:

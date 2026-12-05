@@ -14,8 +14,10 @@ const FLANK_X := 31.0  # la falaise reste de face jusque-là (grimpable), puis t
 const STEP := 0.2     # maille de la surface grossière (hors couloir)
 const STEP_Y := 0.1
 const CELL := 0.5     # grille de recherche des prises
-const FX := 4.0       # demi-largeur de la fenêtre sculptée (elle suit le grimpeur)
-const CLIMB_X := 26.0 # centre de la fenêtre : jusqu'à ±26 m (falaise grimpable sur ±30 m)
+const FX := 30.0      # demi-largeur de la falaise sculptée (prises), calculée une fois puis gardée en cache
+const CLIMB_X := 29.0 # on peut commencer à grimper jusque-là
+const PATCH := Vector2(6.0, 8.0)  # maillage fin (2,5 cm) qui suit le grimpeur ; ailleurs maille de 10 cm
+const COARSE := 4     # maille du maillage grossier, en pixels de la carte
 const FSTEP := 0.025  # maille de la carte de hauteur du couloir
 const FY0 := -1.0
 const CHUNK_ROWS := 100
@@ -89,7 +91,9 @@ func _ready() -> void:
 	_build_profile()
 	_build_facets()
 	_build_ledges()
-	_bake()
+	if not _load_cache():
+		_bake()
+		_save_cache()
 	_make_textures()
 	_build_coarse()
 	_build_fine()
@@ -692,20 +696,16 @@ func _build_ledges() -> void:
 		ledge_front.append(front + LEDGE_DEPTH)
 
 
-# --- Fenêtre sculptée qui suit le grimpeur ---
+# --- Falaise sculptée calculée une fois (cache), maillage fin qui suit le grimpeur ---
 
-var _state := {}  # Vector2i (position à 5 cm) -> [vivante, friable repérée, magnésie] : gardé hors de la fenêtre
-var _job: Thread
-var _next: Wall
+var _state := {}  # Vector2i (position à 5 cm) -> [vivante, friable repérée, magnésie]
 var _fine_root: Node3D
+var _patch_mat: ShaderMaterial
+const CACHE := "user://paroi.cache"
 
 
 func center() -> float:
-	return _x0 + FX
-
-
-static func _center_for(x: float) -> float:
-	return clampf(roundf(x * 2.0) * 0.5, -CLIMB_X, CLIMB_X)
+	return _fine_root.position.x if _fine_root != null else 0.0
 
 
 func _key(i: int) -> Vector2i:
@@ -716,94 +716,75 @@ func _save_state(i: int) -> void:
 	_state[_key(i)] = [hold_alive[i], hold_known[i], hold_chalk[i]]
 
 
-## Appelé à chaque image par le grimpeur : quand il s'éloigne du centre, la fenêtre suivante se calcule en
-## arrière-plan, puis remplace l'actuelle (les prises communes sont les mêmes, aux mêmes endroits).
-func track(x: float) -> void:
-	if _job != null:
-		if not _job.is_alive():
-			_job.wait_to_finish()
-			_job = null
-			_adopt(_next)
-			_next = null
+## Le maillage fin se place autour du grimpeur (ou du marcheur) : rien à recalculer, la carte couvre tout.
+func track(x: float, y := 6.0) -> void:
+	if _fine_root == null:
 		return
-	var c := _center_for(x)
-	if absf(c - center()) > 1.5:
-		_next = _helper(c)
-		_job = Thread.new()
-		_job.start(_next._bake)
+	var px := clampf(snappedf(x, 0.5), _x0 + PATCH.x * 0.5, _x0 + 2.0 * FX - PATCH.x * 0.5)
+	var py := clampf(snappedf(y - 1.0, 0.5), FY0 + PATCH.y * 0.5, TOP - PATCH.y * 0.5 + 0.5)
+	if _fine_root.position.x == px and _fine_root.position.y == py:
+		return
+	_fine_root.position = Vector3(px, py, 0.0)
+	var h := Vector4(px - PATCH.x * 0.5 + 0.05, py - PATCH.y * 0.5 + 0.05, px + PATCH.x * 0.5 - 0.05, py + PATCH.y * 0.5 - 0.05)
+	_rock_mat.set_shader_parameter("hole", h)
 
 
-## Fenêtre centrée tout de suite sur x (départ d'une escalade).
 func recenter_now(x: float) -> void:
-	if _job != null:
-		_job.wait_to_finish()
-		_job = null
-		_next.free()
-		_next = null
-	var c := _center_for(x)
-	if absf(c - center()) < 1.0:
-		return
-	var w := _helper(c)
-	w._bake()
-	_adopt(w)
+	track(x, 2.0)
 
 
-func _helper(c: float) -> Wall:
-	var w := Wall.new()
-	w.noise = noise
-	w._prof = _prof
-	w._bands = _bands
-	w._vj = _vj
-	w._lich = _lich
-	w._state = _state.duplicate(true)
-	w._x0 = c - FX
-	return w
+## Clé du cache : à augmenter (GEN) à chaque changement de la forme de la paroi ou des prises.
+const GEN := 1
 
 
-func _adopt(w: Wall) -> void:
-	_x0 = w._x0
-	_w = w._w
-	_hh = w._hh
-	_h = w._h
-	_cbase = w._cbase
-	_col = w._col
-	_himg = w._himg
-	_cimg = w._cimg
-	hold_pos = w.hold_pos
-	hold_n = w.hold_n
-	hold_q = w.hold_q
-	hold_alive = w.hold_alive
-	hold_known = w.hold_known
-	hold_chalk = w.hold_chalk
-	hold_shape = w.hold_shape
-	hold_stress = w.hold_stress
-	hold_break = w.hold_break
-	_hx = w._hx
-	_size = w._size
-	_rot = w._rot
-	_grid = w._grid
-	w.free()
-	# ce qui a changé pendant le calcul (prise cassée, repérée, magnésie) : on le reporte
-	var dirty := false
+static func _cache_key() -> int:
+	return hash([GEN, FX, FSTEP, TOP])
+
+
+func _load_cache() -> bool:
+	if not FileAccess.file_exists(CACHE):
+		return false
+	var f := FileAccess.open_compressed(CACHE, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+	if f == null:
+		return false
+	var d = f.get_var()
+	if not d is Array or d.size() < 17 or d[0] != _cache_key():
+		return false
+	_w = d[1]
+	_hh = d[2]
+	_h = d[3]
+	_cbase = d[4]
+	_col = d[5]
+	hold_pos = d[6]
+	hold_n = d[7]
+	hold_q = d[8]
+	hold_alive = d[9]
+	hold_known = d[10]
+	hold_chalk = d[11]
+	hold_shape = d[12]
+	hold_stress = d[13]
+	hold_break = d[14]
+	_hx = d[15]
+	_size = d[16]
+	_rot = d[17]
+	_grid = {}
 	for i in hold_pos.size():
-		var st: Array = _state.get(_key(i), [true, false, false])
-		if st[0] != hold_alive[i] or st[1] != hold_known[i] or st[2] != hold_chalk[i]:
-			if not st[0] and hold_alive[i]:
-				_apply_hold(i, -1.0)
-			hold_alive[i] = st[0]
-			hold_known[i] = st[1]
-			hold_chalk[i] = st[2]
-			_paint(i)
-			dirty = true
-	if dirty:
-		_himg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RF, _h.to_byte_array())
-		_himg.convert(Image.FORMAT_RH)
-		_cimg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RGBA8, _col)
-	_htex.update(_himg)
-	_ctex.update(_cimg)
-	_fine_root.position.x = center()
-	set_lit({})
-	version += 1
+		var key := Vector2i(floori(hold_pos[i].x / CELL), floori(hold_pos[i].y / CELL))
+		if not _grid.has(key):
+			_grid[key] = []
+		_grid[key].append(i)
+	_himg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RF, _h.to_byte_array())
+	_himg.convert(Image.FORMAT_RH)
+	_cimg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RGBA8, _col)
+	return true
+
+
+func _save_cache() -> void:
+	var f := FileAccess.open_compressed(CACHE, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+	if f == null:
+		return
+	f.store_var([_cache_key(), _w, _hh, _h, _cbase, _col, hold_pos, hold_n, hold_q, hold_alive, hold_known,
+			hold_chalk, hold_shape, hold_stress, hold_break, _hx, _size, _rot])
 
 
 ## Meilleur appui de roche autour de p dans la fenêtre (comme Cairn : on se pose partout, la forme décide) :
@@ -886,11 +867,6 @@ func find_at(p: Vector3) -> int:
 			bd = d
 			best = i
 	return best
-
-
-func _exit_tree() -> void:
-	if _job != null:
-		_job.wait_to_finish()
 
 
 const LICHEN := [Color(0.6, 0.63, 0.45), Color(0.55, 0.6, 0.56), Color(0.7, 0.57, 0.42)]  # tons sourds
@@ -1152,9 +1128,8 @@ func rock_color(x: float, y: float, fx: float, st := 0.025, fc := Vector3.INF) -
 ## en bandes de chaque côté : fines (5 cm) jusqu'à 14 m, plus grossières (12 cm) sur les flancs qui tournent.
 func _build_coarse() -> void:
 	rock_color(0.0, 0.0, 0.0)  # prépare le bruit des lichens avant les fils de calcul
-	_build_strip(-STRIP_IN, STRIP_IN, 1.0, 0.05, 0.1)
-	for side in [-1.0, 1.0]:
-		_build_strip(STRIP_IN - 0.3, STRIP_MID, side, 0.08, 0.16)
+	for side in [-1.0, 1.0]:  # au-delà de la falaise sculptée
+		_build_strip(FX - 0.3, STRIP_MID, side, 0.06, 0.12)
 		_build_strip(STRIP_MID - 0.3, STRIP_OUT, side, 0.14, 0.28)
 	_build_summit()
 
@@ -1296,50 +1271,78 @@ func _terrain_mesh(verts: PackedVector3Array, idx: PackedInt32Array, col: Color,
 
 ## Couloir : grilles planes découpées en tranches ; le shader les déplace selon la carte de hauteur.
 func _build_fine() -> void:
-	_rock_mat = ShaderMaterial.new()
-	_rock_mat.shader = preload("res://shaders/rock.gdshader")
-	_rock_mat.set_shader_parameter("height_tex", _htex)
-	_rock_mat.set_shader_parameter("color_tex", _ctex)
-	_rock_mat.set_shader_parameter("origin", Vector2(-FX, FY0))
-	_rock_mat.set_shader_parameter("extent", Vector2((_w - 1) * FSTEP, (_hh - 1) * FSTEP))
-	_rock_mat.set_shader_parameter("texel", Vector2(1.0 / (_w - 1), 1.0 / (_hh - 1)))
-	_rock_mat.set_shader_parameter("cut_y", TOP + 0.03)
-	_rock_mat.set_shader_parameter("edge_fade", 0.8)
-	_fine_root = Node3D.new()  # se déplace avec la fenêtre
-	_fine_root.position.x = center()
-	add_child(_fine_root)
+	_rock_mat = _make_rock_mat()
+	_patch_mat = _make_rock_mat()
+	# maillage grossier (10 cm) sur toute la falaise sculptée, en morceaux pour n'afficher que ce qu'on voit
+	var cw := 15.0 / FSTEP  # 15 m par morceau
+	var ch := 4.0 / FSTEP
 	var j0 := 0
 	while j0 < _hh - 1:
-		var j1 := mini(j0 + CHUNK_ROWS, _hh - 1)
-		var verts := PackedVector3Array()
-		var idx := PackedInt32Array()
-		var zmin := INF
-		var zmax := -INF
-		for j in range(j0, j1 + 1):
-			for i in _w:
-				verts.append(Vector3(-FX + i * FSTEP, FY0 + j * FSTEP, 0.0))  # repère de la fenêtre
+		var j1 := mini(j0 + int(ch), _hh - 1)
+		var i0 := 0
+		while i0 < _w - 1:
+			var i1 := mini(i0 + int(cw), _w - 1)
+			add_child(_grid_mesh(_x0 + i0 * FSTEP, FY0 + j0 * FSTEP, i1 - i0, j1 - j0, COARSE, _rock_mat, i0, j0))
+			i0 = i1
+		j0 = j1
+	# maillage fin, centré sur son nœud (déplacé par track)
+	_fine_root = Node3D.new()
+	add_child(_fine_root)
+	var n := Vector2i(int(PATCH.x / FSTEP), int(PATCH.y / FSTEP))
+	var mi := _grid_mesh(-PATCH.x * 0.5, -PATCH.y * 0.5, n.x, n.y, 1, _patch_mat, -1, -1)
+	mi.extra_cull_margin = 2.0
+	_fine_root.add_child(mi)
+	track(0.0, 2.0)
+
+
+func _make_rock_mat() -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/rock.gdshader")
+	m.set_shader_parameter("height_tex", _htex)
+	m.set_shader_parameter("color_tex", _ctex)
+	m.set_shader_parameter("origin", Vector2(_x0, FY0))
+	m.set_shader_parameter("extent", Vector2((_w - 1) * FSTEP, (_hh - 1) * FSTEP))
+	m.set_shader_parameter("texel", Vector2(1.0 / (_w - 1), 1.0 / (_hh - 1)))
+	m.set_shader_parameter("cut_y", TOP + 0.03)
+	return m
+
+
+## Grille de cols × rows pixels de la carte (pas de step pixels), à partir de (x0, y0) dans le repère du nœud.
+## i0, j0 : premier pixel de la carte, pour la boîte englobante (-1 : boîte large, maillage mobile).
+func _grid_mesh(x0: float, y0: float, cols: int, rows: int, step: int, mat: ShaderMaterial, i0: int, j0: int) -> MeshInstance3D:
+	var nx := cols / step + 1
+	var ny := rows / step + 1
+	var verts := PackedVector3Array()
+	var idx := PackedInt32Array()
+	for j in ny:
+		for i in nx:
+			verts.append(Vector3(x0 + minf(i * step, cols) * FSTEP, y0 + minf(j * step, rows) * FSTEP, 0.0))
+	for j in ny - 1:
+		for i in nx - 1:
+			var a := j * nx + i
+			var c := a + nx
+			idx.append_array([a, c, a + 1, c, c + 1, a + 1])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var zmin := -12.0
+	var zmax := 4.0
+	if i0 >= 0:
+		zmin = INF
+		zmax = -INF
+		for j in range(j0, j0 + rows + 1):
+			for i in range(i0, i0 + cols + 1, 2):
 				var d := _h[j * _w + i]
 				zmin = minf(zmin, d)
 				zmax = maxf(zmax, d)
-		var rows := j1 - j0
-		for j in rows:
-			for i in _w - 1:
-				var a := j * _w + i
-				var c := a + _w
-				idx.append_array([a, c, a + 1, c, c + 1, a + 1])
-		var arr := []
-		arr.resize(Mesh.ARRAY_MAX)
-		arr[Mesh.ARRAY_VERTEX] = verts
-		arr[Mesh.ARRAY_INDEX] = idx
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		var y0 := FY0 + j0 * FSTEP
-		mesh.custom_aabb = AABB(Vector3(-FX, y0, zmin - 0.5), Vector3(2.0 * FX, rows * FSTEP, zmax - zmin + 1.0))
-		var mi := MeshInstance3D.new()
-		mi.mesh = mesh
-		mi.material_override = _rock_mat
-		_fine_root.add_child(mi)
-		j0 = j1
+	mesh.custom_aabb = AABB(Vector3(x0, y0, zmin - 0.5), Vector3(cols * FSTEP, rows * FSTEP, zmax - zmin + 1.0))
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	return mi
 
 
 ## Touffes d'herbe dans les diaclases, la fissure, les joints des blocs et sur les vires.
