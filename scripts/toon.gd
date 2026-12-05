@@ -19,10 +19,12 @@ static func mat(color: Color, outline := 0.0, vertex_color := false) -> ShaderMa
 
 
 ## Terrain dessiné (herbe, éboulis, roche, neige selon COLOR et la pente) : sol, plateau, flancs, blocs.
-static func terrain(moss := 0.0, outline := 0.0) -> ShaderMaterial:
+## painted : COLOR est la couleur du granit (paroi hors couloir), pas des poids.
+static func terrain(moss := 0.0, outline := 0.0, painted := false) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = preload("res://shaders/terrain.gdshader")
 	m.set_shader_parameter("moss", moss)
+	m.set_shader_parameter("painted", painted)
 	if outline > 0.0:
 		var o := ShaderMaterial.new()
 		o.shader = OUTLINE

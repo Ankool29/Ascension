@@ -756,6 +756,37 @@ func _upload_height() -> void:
 
 # --- Maillages ---
 
+var _lich: FastNoiseLite
+
+
+## Couleur du granit hors du couloir, même recette que la carte de couleur du couloir (nuance par bloc, joints,
+## diaclases, fissure, lichens), pour que toute la paroi ait le même dessin. fx : x des blocs (flancs : bord répété).
+## Les traits (joints des blocs, diaclases) sont élargis à la maille du maillage pour rester visibles de loin.
+func rock_color(x: float, y: float, fx: float) -> Color:
+	if _lich == null:
+		_lich = FastNoiseLite.new()
+		_lich.seed = 11
+		_lich.frequency = 0.8
+		_lich.fractal_octaves = 3
+	var f := _facet(fx, y)
+	var hsh := fposmod(sin(f.z * 12.9898) * 43758.5453, 1.0)
+	var g := 0.94 + 0.12 * hsh
+	if f.y < 0.09:
+		g *= 0.72
+	for k in JOINTS.size():
+		if absf(x - joint_x(k, y)) < 0.12:
+			g *= 0.55
+	var warm := 0.04 * (hsh - 0.5)
+	var col := Color(GRANITE.r * g * (1.0 + warm), GRANITE.g * g, GRANITE.b * g * (1.0 - warm))
+	var m := _lich.get_noise_2d(x, y)
+	if m > 0.24:
+		var kind := 1 if m < 0.34 else 0
+		if m > 0.42 and fposmod(floor(x * 0.7) + floor(y * 0.5), 5.0) < 1.0:
+			kind = 2
+		col = col.lerp(LICHEN[kind], 0.55 * clampf((m - 0.24) * 10.0, 0.0, 1.0))
+	return col
+
+
 ## Surface grossière hors du couloir (deux bandes, qui passent un peu sous la surface fine).
 func _build_coarse() -> void:
 	for side in [-1.0, 1.0]:
@@ -773,7 +804,7 @@ func _build_coarse() -> void:
 				var x := x0 + i * STEP
 				var inside := absf(x) < FX
 				verts.append(Vector3(x, y, base_depth(x, y) - (0.03 if inside else 0.0)))
-				cols.append(Color(0.0, 0.0, 1.0, 0.0))  # roche (Toon.terrain)
+				cols.append(rock_color(x, y, x))  # même dessin que le couloir
 		for j in ny:  # normales tirées de la grille elle-même
 			for i in nx:
 				var a := verts[j * nx + mini(i + 1, nx - 1)] - verts[j * nx + maxi(i - 1, 0)]
@@ -794,7 +825,7 @@ func _build_coarse() -> void:
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
-		mi.material_override = Toon.terrain()
+		mi.material_override = Toon.terrain(0.0, 0.0, true)
 		add_child(mi)
 	_build_flanks()
 	_build_summit()
@@ -809,16 +840,19 @@ func flank_depth(x: float, y: float) -> float:
 
 func _build_flanks() -> void:
 	for side in [-1.0, 1.0]:
-		var nx := 80
-		var ny := int((TOP + 2.0) / 0.5) + 1
+		var nx := 160
+		var ny := int((TOP + 2.0) / 0.25) + 1
 		var verts := PackedVector3Array()
 		var idx := PackedInt32Array()
 		for j in ny:
-			var y := minf(-2.0 + j * 0.5, TOP)
+			var y := minf(-2.0 + j * 0.25, TOP)
 			for i in nx:
-				var e := i * 0.6
+				var e := i * 0.3
 				var x: float = (X_MIN + 0.2 - e) if side < 0.0 else (X_MAX - 0.2 + e)
 				verts.append(Vector3(x, y, flank_depth(x, y)))
+		var cols := PackedColorArray()
+		for v in verts:
+			cols.append(rock_color(v.x, v.y, clampf(v.x, X_MIN, X_MAX)))
 		for j in ny - 1:
 			for i in nx - 1:
 				var a := j * nx + i
@@ -827,7 +861,9 @@ func _build_flanks() -> void:
 					idx.append_array([a, c, a + 1, c, c + 1, a + 1])
 				else:
 					idx.append_array([a, a + 1, c, c, a + 1, c + 1])
-		add_child(_terrain_mesh(verts, idx, Color(0.0, 0.0, 1.0, 0.0)))
+		var mi := _terrain_mesh(verts, idx, Color(), cols)
+		mi.material_override = Toon.terrain(0.0, 0.0, true)
+		add_child(mi)
 
 
 ## Plateau du sommet : part du bord de la paroi (petite corniche) et monte doucement vers l'arrière.

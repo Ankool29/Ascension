@@ -8,7 +8,8 @@ render_mode specular_disabled;
 
 uniform float steep = 1.0;  // la roche prend les pentes raides
 uniform float moss = 0.0;   // herbe sur les dessus (blocs)
-uniform vec4 hole = vec4(0.0);  // (x0, z0, x1, z1) : rectangle laissé aux tuiles fines
+uniform vec4 hole = vec4(0.0);
+uniform bool painted = false;  // COLOR = couleur du granit (paroi hors couloir), rendu comme rock.gdshader  // (x0, z0, x1, z1) : rectangle laissé aux tuiles fines
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -25,6 +26,13 @@ void vertex() {
 void fragment() {
 	if (hole.z > hole.x && wpos.x > hole.x && wpos.x < hole.z && wpos.z > hole.y && wpos.z < hole.w) discard;
 	vec3 n = normalize(wnrm);
+	if (painted) {  // même rendu que le couloir : touches peintes, liseré des dessus, granit selon l'altitude
+		vec3 c = pow(max(w, vec3(0.0)), vec3(2.2));
+		c *= 0.9 + 0.1 * st_paint(wpos.xy * vec2(0.5, 0.9));
+		c = mix(c, PAL_RIM, smoothstep(0.45, 0.7, n.y) * 0.45);
+		float alt = clamp(wpos.y / 30.0, 0.0, 1.0);
+		ALBEDO = c * mix(vec3(1.04, 1.0, 0.94), vec3(0.98, 1.0, 1.05), alt);
+	} else {
 	vec3 ww = max(w, vec3(0.0));
 	ww.b = max(ww.b, steep * smoothstep(0.75, 0.5, n.y));
 	ww.r = max(ww.r, moss * smoothstep(0.65, 0.9, n.y));
@@ -47,6 +55,7 @@ void fragment() {
 	r = mix(r, PAL_INK, (1.0 - smoothstep(0.02, 0.05, edge)) * near * 0.6);
 	vec3 c = g * ww.r + s * ww.g + r * ww.b;
 	ALBEDO = mix(c, PAL_SNOW, clamp(snow, 0.0, 1.0));
+	}
 }
 
 void light() {
