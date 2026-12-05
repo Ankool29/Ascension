@@ -61,7 +61,12 @@ func _ready() -> void:
 	_helmet = _part(cap, Toon.mat(HELMET, OUT))
 	for k in 2:
 		_eyes.append(_part(ball, Toon.mat(Color(0.08, 0.07, 0.07))))
-	_pack = _part(BoxMesh.new(), Toon.mat(PACK, OUT))
+	var sack := CapsuleMesh.new()  # sac arrondi
+	sack.radius = 0.42
+	sack.height = 1.0
+	sack.radial_segments = 12
+	sack.rings = 4
+	_pack = _part(sack, Toon.mat(PACK, OUT))
 	var t := TorusMesh.new()
 	t.inner_radius = 0.07
 	t.outer_radius = 0.12

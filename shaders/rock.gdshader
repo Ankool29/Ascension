@@ -18,6 +18,7 @@ uniform vec3 rock_mean = vec3(0.557, 0.488, 0.396);
 uniform float tex_scale = 0.45;    // répétitions par mètre
 uniform float tex_strength = 0.85; // part du grain photographié dans la couleur
 uniform float nor_strength = 0.8;
+uniform float cut_y = 1000.0;  // rien au-dessus du plateau du sommet
 varying vec3 wpos;
 
 float hash(vec2 p) {
@@ -43,6 +44,7 @@ void fragment() {
 	float hx0 = texture(height_tex, UV - vec2(texel.x, 0.0)).r;
 	float hy1 = texture(height_tex, UV + vec2(0.0, texel.y)).r;
 	float hy0 = texture(height_tex, UV - vec2(0.0, texel.y)).r;
+	if (wpos.y > cut_y) discard;
 	vec2 step_m = texel * extent * 2.0;
 	vec2 grad = vec2((hx1 - hx0) / step_m.x, (hy1 - hy0) / step_m.y);
 	vec3 n = normalize(vec3(-grad, 1.0));

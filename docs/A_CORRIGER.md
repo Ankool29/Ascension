@@ -15,6 +15,6 @@
   se saisissent (`_push_room`). Zone du stick des mains élargie vers le bas (repos 0,15, rayon 0,78), saisie à 30 cm.
 - Corrigé : secouer un bras demandait de trouver le bord exact du stick. Pour les bras, tout le bas du stick secoue
   (0,25 s) ; pour les pieds, toujours le bord du bas.
-- À corriger (vu au sommet) : le plateau du sommet est un aplat vert sans texture, avec des éclats de roche qui
-  semblent flotter ; bord de paroi en marches. À reprendre avec le décor (sol, rochers, herbe texturés).
-- À corriger : sac du grimpeur encore en boîte ; limite de couleur de fatigue dentelée en haut des cuisses.
+- Corrigé : plateau du sommet en aplat avec des éclats de roche qui dépassaient (haut du couloir coupé au niveau
+  du plateau) ; la paroi n'était qu'une feuille sans flancs. Sac en boîte remplacé par un sac arrondi.
+- À corriger : limite de couleur de fatigue dentelée en haut des cuisses.

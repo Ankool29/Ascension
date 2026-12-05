@@ -773,8 +773,7 @@ func _build_coarse() -> void:
 				var x := x0 + i * STEP
 				var inside := absf(x) < FX
 				verts.append(Vector3(x, y, base_depth(x, y) - (0.03 if inside else 0.0)))
-				var g := 0.92 + noise.get_noise_2d(x * 2.0, y * 2.0) * 0.12
-				cols.append(Color(GRANITE.r * g, GRANITE.g * g, GRANITE.b * g))
+				cols.append(Color(0.0, 0.0, 1.0))  # roche (Toon.terrain)
 		for j in ny:  # normales tirées de la grille elle-même
 			for i in nx:
 				var a := verts[j * nx + mini(i + 1, nx - 1)] - verts[j * nx + maxi(i - 1, 0)]
@@ -795,16 +794,92 @@ func _build_coarse() -> void:
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
-		mi.material_override = Toon.mat(Color.WHITE, 0.0, true)
+		mi.material_override = Toon.terrain()
 		add_child(mi)
-	# plateau du sommet
-	var top := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(X_MAX - X_MIN, 2.0, 20.0)
-	top.mesh = box
-	top.position = Vector3(0.0, TOP - 1.0, _profile(TOP) - 10.25)
-	top.material_override = Toon.mat(Color(0.5, 0.52, 0.4))
-	add_child(top)
+	_build_flanks()
+	_build_summit()
+
+
+## Hors des ±8 m, la paroi tourne vers l'arrière en flancs de montagne (le couloir devient une proue).
+func flank_depth(x: float, y: float) -> float:
+	var e := maxf(absf(x) - X_MAX, 0.0)
+	var d := base_depth(clampf(x, X_MIN, X_MAX), y)
+	return d - 0.05 * e * e - 0.3 * e + noise.get_noise_2d(x * 0.25, y * 0.25) * 1.8 * minf(e / 6.0, 1.0)
+
+
+func _build_flanks() -> void:
+	for side in [-1.0, 1.0]:
+		var nx := 80
+		var ny := int((TOP + 2.0) / 0.5) + 1
+		var verts := PackedVector3Array()
+		var idx := PackedInt32Array()
+		for j in ny:
+			var y := minf(-2.0 + j * 0.5, TOP)
+			for i in nx:
+				var e := i * 0.6
+				var x: float = (X_MIN + 0.2 - e) if side < 0.0 else (X_MAX - 0.2 + e)
+				verts.append(Vector3(x, y, flank_depth(x, y)))
+		for j in ny - 1:
+			for i in nx - 1:
+				var a := j * nx + i
+				var c := a + nx
+				if side > 0.0:
+					idx.append_array([a, c, a + 1, c, c + 1, a + 1])
+				else:
+					idx.append_array([a, a + 1, c, c, a + 1, c + 1])
+		add_child(_terrain_mesh(verts, idx, Color(0.0, 0.0, 1.0)))
+
+
+## Plateau du sommet : part du bord de la paroi (petite corniche) et monte doucement vers l'arrière.
+func summit_point(x: float, d: float) -> Vector3:
+	var y := TOP + 0.02 + 0.06 * d + 4.0 * smoothstep(8.0, 60.0, d) \
+			+ noise.get_noise_2d(x * 0.15, d * 0.15 + 40.0) * 1.5 * minf(d / 6.0, 1.0)
+	return Vector3(x, y, flank_depth(x, TOP) + 0.3 - d)
+
+
+func _build_summit() -> void:
+	var ds := [0.0, 0.25, 0.6, 1.0, 1.6, 2.4, 3.4, 4.6, 6.0, 8.0, 10.5, 13.5, 17.0, 21.0, 26.0, 32.0, 39.0, 47.0, 56.0, 66.0]
+	var nx := 101
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	for j in ds.size():
+		for i in nx:
+			var x := -50.0 + i
+			verts.append(summit_point(x, ds[j]))
+			var v := noise.get_noise_2d(x * 0.3 + 50.0, ds[j] * 0.3)
+			var edge := clampf(1.0 - ds[j] / 1.0, 0.0, 1.0)  # éboulis et roche au bord
+			if v > 0.45:
+				cols.append(Color(0.0, 0.3, 0.7))
+			elif v > 0.3 or edge > 0.0:
+				cols.append(Color(0.3 * (1.0 - edge), 0.7, 0.3 * edge))
+			else:
+				cols.append(Color(1.0, 0.0, 0.0))
+	for j in ds.size() - 1:
+		for i in nx - 1:
+			var a := j * nx + i
+			var c := a + nx
+			idx.append_array([a, c, a + 1, a + 1, c, c + 1])
+	add_child(_terrain_mesh(verts, idx, Color(), cols))
+
+
+func _terrain_mesh(verts: PackedVector3Array, idx: PackedInt32Array, col: Color,
+		cols := PackedColorArray()) -> MeshInstance3D:
+	if cols.is_empty():
+		cols.resize(verts.size())
+		cols.fill(col)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	var st := SurfaceTool.new()
+	st.create_from_arrays(arr)
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = Toon.terrain()
+	return mi
 
 
 ## Couloir : grilles planes découpées en tranches ; le shader les déplace selon la carte de hauteur.
@@ -818,6 +893,7 @@ func _build_fine() -> void:
 	_rock_mat.set_shader_parameter("texel", Vector2(1.0 / (_w - 1), 1.0 / (_hh - 1)))
 	_rock_mat.set_shader_parameter("rock_tex", preload("res://textures/rock_diff.jpg"))
 	_rock_mat.set_shader_parameter("rock_nor", preload("res://textures/rock_nor.jpg"))
+	_rock_mat.set_shader_parameter("cut_y", TOP + 0.03)
 	var j0 := 0
 	while j0 < _hh - 1:
 		var j1 := mini(j0 + CHUNK_ROWS, _hh - 1)

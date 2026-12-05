@@ -16,8 +16,13 @@
 - Visage simple : yeux qui se plissent à bout de force. Mains qui se ferment sur la prise.
 - Chute en pantin : le corps suit les points du pantin, comme aujourd'hui.
 
-## Ensuite (livraison suivante)
-- Sol, rochers et sapins texturés (éboulis, herbe, lichen photographiés), ciel de montagne retravaillé.
+## Fait : décor
+- Sol, plateau du sommet, flancs de la paroi et blocs texturés (herbe, éboulis, granit photographiés, ombres bleues).
+- La paroi tourne en flancs de montagne sur les côtés ; plateau du sommet en pente douce, petite corniche au bord.
+- Sac arrondi.
+
+## Reste
+- Sapins et ciel de montagne retravaillés.
 - Niveaux de détail au loin pour garder 60 images par seconde sur le S25.
 
 ## Comment tester

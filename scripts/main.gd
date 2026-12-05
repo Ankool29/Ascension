@@ -25,9 +25,9 @@ var _chunks: Array = []  # [MeshInstance3D, vitesse, durée restante]
 
 
 func _ready() -> void:
-	_scenery()
 	wall = Wall.new()
 	add_child(wall)
+	_scenery()
 	climber = Climber.new()
 	climber.wall = wall
 	add_child(climber)
@@ -78,20 +78,14 @@ func _scenery() -> void:
 	add_child(_ground())
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
-	for k in 14:  # blocs au pied de la paroi
-		var b := MeshInstance3D.new()
-		var s := SphereMesh.new()
-		s.radial_segments = 7
-		s.rings = 4
-		b.mesh = s
-		var sz := rng.randf_range(0.4, 1.4)
-		b.scale = Vector3(sz * rng.randf_range(1.0, 1.8), sz * 0.6, sz)
-		b.position = Vector3(rng.randf_range(-9, 9), 0.0, rng.randf_range(1.5, 12.0))
-		if absf(b.position.x) < 1.8 and b.position.z < 4.0:
-			b.position.x += 3.5
-		b.rotation.y = rng.randf() * TAU
-		b.material_override = Toon.mat(Color(0.45, 0.44, 0.42), 0.02)
-		add_child(b)
+	for k in 16:  # blocs au pied de la paroi
+		var pos := Vector3(rng.randf_range(-12, 12), 0.0, rng.randf_range(1.5, 14.0))
+		if absf(pos.x) < 1.8 and pos.z < 4.0:
+			pos.x += 3.5
+		add_child(_boulder(pos, rng.randf_range(0.4, 1.5), rng))
+	for k in 10:  # et sur le plateau du sommet
+		var p := wall.summit_point(rng.randf_range(-20.0, 20.0), rng.randf_range(4.0, 30.0))
+		add_child(_boulder(p, rng.randf_range(0.5, 2.0), rng))
 	# montagnes lointaines : trois plans de crêtes, de plus en plus pâles et bleutés avec la distance
 	var noise := FastNoiseLite.new()
 	noise.seed = 3
@@ -126,12 +120,9 @@ func _ground() -> MeshInstance3D:
 			var y := nz.get_noise_2d(x * 0.3, z * 0.3) * 3.0 * far - 0.02
 			verts.append(Vector3(x, y, z))
 			var v := nz.get_noise_2d(x, z)
-			var g := Color(0.22, 0.31, 0.17).lerp(Color(0.33, 0.39, 0.2), v * 0.5 + 0.5)
-			if v > 0.45:
-				g = Color(0.38, 0.32, 0.22)  # terre
-			if z < 4.0 and absf(x) < 12.0:  # éboulis au pied de la paroi
-				g = g.lerp(Color(0.42, 0.41, 0.39), clampf((4.0 - z) / 4.0, 0.0, 1.0) * 0.8)
-			cols.append(g)
+			var s := clampf((v - 0.35) / 0.15, 0.0, 1.0)  # taches d'éboulis
+			s = maxf(s, clampf((5.0 - z) / 4.0, 0.0, 1.0) * clampf((16.0 - absf(x)) / 4.0, 0.0, 1.0))  # pied de la paroi
+			cols.append(Color(1.0 - s, s, 0.0))
 	for j in n:
 		for i in n:
 			var a := j * (n + 1) + i
@@ -147,8 +138,43 @@ func _ground() -> MeshInstance3D:
 	st.generate_normals()
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
-	mi.material_override = Toon.mat(Color.WHITE, 0.0, true)
+	mi.material_override = Toon.terrain()
 	return mi
+
+
+## Bloc de granit : sphère bosselée et aplatie, posée (enfoncée d'un tiers), mousse sur le dessus.
+func _boulder(pos: Vector3, size: float, rng: RandomNumberGenerator) -> MeshInstance3D:
+	var sph := SphereMesh.new()
+	sph.radial_segments = 14
+	sph.rings = 8
+	var arr := sph.get_mesh_arrays()
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var nz := FastNoiseLite.new()
+	nz.seed = rng.randi()
+	nz.frequency = 1.6
+	var stretch := Vector3(rng.randf_range(1.0, 1.7), rng.randf_range(0.5, 0.8), 1.0) * size
+	for i in verts.size():
+		var v := verts[i]
+		var f := 1.0 + nz.get_noise_3dv(v) * 0.35
+		v = v * f
+		v.y = maxf(v.y, -0.2)  # base plate
+		verts[i] = v * stretch
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = null
+	arr[Mesh.ARRAY_TANGENT] = null
+	var cols := PackedColorArray()
+	cols.resize(verts.size())
+	cols.fill(Color(0.0, 0.0, 1.0))
+	arr[Mesh.ARRAY_COLOR] = cols
+	var st := SurfaceTool.new()
+	st.create_from_arrays(arr)
+	st.generate_normals()
+	var b := MeshInstance3D.new()
+	b.mesh = st.commit()
+	b.position = pos + Vector3.UP * (0.1 * size)
+	b.rotation.y = rng.randf() * TAU
+	b.material_override = Toon.terrain(0.7, 0.02)
+	return b
 
 
 ## Crête de montagnes en anneau autour de la paroi (aplat sans ombre, sommets enneigés au loin).
