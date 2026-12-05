@@ -9,3 +9,7 @@
   et ne rentre pas dans la roche (`max_depth`).
 - Corrigé : saisie mesurée le long de la paroi (la profondeur des blocs empêchait de saisir), prises allumées
   toujours atteignables au stick, viser une prise tout en bas ne fait plus secouer le bras.
+- Corrigé : bras qui rougissaient en quelques secondes au départ : le coût du bras plié (blocage) ne comptait pas le
+  poids réellement porté ; il est maintenant proportionnel à la charge. Jambes : seuil de fatigue relevé (0,4 → 0,5).
+- Corrigé : prises hors de portée immédiate mais atteignables en se redressant sur les jambes : elles s'allument et
+  se saisissent (`_push_room`). Zone du stick des mains élargie vers le bas (repos 0,15, rayon 0,78), saisie à 30 cm.

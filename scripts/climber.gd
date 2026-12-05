@@ -27,15 +27,15 @@ const L2 := [0.33, 0.33, 0.43, 0.43]  # avant-bras et main, jambe
 const SCAPULA := 0.07  # l'épaule se lève quand le bras passe au-dessus de la tête (m)
 const TIPTOE := 0.08   # pointe des pieds quand on pousse pour aller chercher (m)
 ## Position de repos (stick au centre) et rayon couvert par le stick, en mètres dans le plan de la paroi.
-const REST := [Vector2(-0.12, 0.3), Vector2(0.12, 0.3), Vector2(-0.1, -0.55), Vector2(0.1, -0.55)]
-const REACH := [0.62, 0.62, 0.72, 0.72]
+const REST := [Vector2(-0.12, 0.15), Vector2(0.12, 0.15), Vector2(-0.1, -0.55), Vector2(0.1, -0.55)]
+const REACH := [0.78, 0.78, 0.72, 0.72]
 ## Zones atteignables, d'après les amplitudes articulaires (repère du membre : x vers l'extérieur, y vers le haut, m).
 const LEG_TOP := 0.15   # pied haut : au plus 15 cm au-dessus de la hanche (flexion de hanche ~120°)
 const LEG_IN := -0.12   # le pied ne passe pas sous l'autre jambe
 const ARM_LOW := -0.55  # la main ne descend pas bien plus bas que la hanche
 const ARM_IN := -0.2    # ni passer de l'autre côté, sauf au-dessus de l'épaule (main croisée devant le visage)
 const MIN_FOLD := [0.18, 0.18, 0.3, 0.3]  # coude plié au plus ~145°, genou ~140° : distance minimale
-const GRAB_R := 0.25     # distance entre le geste et la prise pour saisir
+const GRAB_R := 0.3     # distance entre le geste et la prise pour saisir
 const BODY_RANGE := 0.4  # déplacement du corps au stick corps (m)
 const JETE_TIME := 0.55  # durée de l'élan d'un jeté (s)
 const JETE_BONUS := 0.25 # portée gagnée au sommet de l'élan (m)
@@ -293,6 +293,26 @@ func _end_jete() -> void:
 
 ## La prise peut-elle être saisie par ce membre : à portée du bras ou de la jambe et du geste du stick.
 func can_reach(i: int, h: int, root: Vector3, n: Vector3) -> bool:
+	if _reach_from(i, h, root, n):
+		return true
+	# une main peut aussi viser ce qu'elle atteindra une fois le corps redressé sur les jambes
+	return i < 2 and _push_room() > 0.05 and _reach_from(i, h, root + U * _push_room(), n)
+
+
+## Hauteur que le corps peut encore gagner en se redressant sur ses pieds (m).
+func _push_room() -> float:
+	var nf := 0
+	var fy := 0.0
+	for i in [LF, RF]:
+		if attached[i]:
+			nf += 1
+			fy += anchor[i].y
+	if nf == 0:
+		return 0.0
+	return clampf(fy / nf + 1.35 - B.y, 0.0, 0.45)
+
+
+func _reach_from(i: int, h: int, root: Vector3, n: Vector3) -> bool:
 	var p := wall.hold_pos[h]
 	var b := _bonus()
 	if p.distance_to(root) > reach(i) * 1.02 + b:
@@ -649,13 +669,13 @@ func _update_fatigue(delta: float) -> void:
 		var h := hold_id[i]
 		var grip := _grip(i)
 		var arm := i < 2
-		var d := (load[i] / grip - (0.18 if arm else 0.4)) * (0.2 if arm else 0.08)
+		var d := (load[i] / grip - (0.18 if arm else 0.5)) * (0.2 if arm else 0.08)
 		if d < 0.0:
 			d = -0.12 if hanging else -0.025
 		# bras plié (blocage) : ça coûte ; bras tendu : économique
-		if arm and load[i] > 0.05:
+		if arm and load[i] > 0.05:  # le blocage coûte d'autant plus que le bras porte du poids
 			var ext := anchor[i].distance_to(_root(i, B, U, r)) / reach(i)
-			d += maxf(0.0, 0.85 - ext) * 0.35
+			d += maxf(0.0, 0.85 - ext) * 0.35 * clampf(load[i] / 0.4, 0.0, 1.0)
 		if body_active and arm:
 			d += 0.02 * body_stick.length()
 		if not arm and (h == GROUND or h == VIRE):  # debout au sol ou sur une vire, les jambes ne se fatiguent pas
@@ -812,7 +832,7 @@ func _update_lit(n: Vector3) -> void:
 		if not controlled[i] or shaking[i]:
 			continue
 		var root := _root(i, B, U, r)
-		for h in wall.holds_in(root, reach(i) * 1.02 + _bonus()):
+		for h in wall.holds_in(root, reach(i) * 1.02 + _bonus() + (_push_room() if i < 2 else 0.0)):
 			if can_reach(i, h, root, n):
 				lit[h] = maxi(lit.get(h, 0), 1)
 		var tg := _stick_target(i, root, n)
