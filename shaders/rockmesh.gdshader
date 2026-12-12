@@ -11,12 +11,12 @@ uniform float grass = 0.0;
 
 varying vec3 wpos;
 varying vec3 wnrm;
-varying vec2 edge;
+varying vec3 edge;
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	edge = COLOR.rg;
+	edge = COLOR.rgb;
 }
 
 // biplanaire : les deux plans les plus face à la normale
@@ -31,7 +31,7 @@ float bip(vec3 p, vec3 n, float f) {
 
 void fragment() {
 	vec3 n = normalize(wnrm);
-	vec3 c = PAL_ROCK * (0.92 + 0.06 * tint + 0.14 * bip(wpos, n, 0.6) + 0.08 * bip(wpos, n, 3.0));
+	vec3 c = PAL_ROCK * (0.92 + 0.06 * (tint + edge.b * 2.0 - 1.0) + 0.14 * bip(wpos, n, 0.6) + 0.08 * bip(wpos, n, 3.0));
 	// coulures sombres : bandes verticales irrégulières, plus fortes sous les surplombs (face vers le bas)
 	float streak = smoothstep(0.55, 0.8, st_noise(vec2(wpos.x * 2.2 + wpos.z * 1.3, wpos.y * 0.15)));
 	c = mix(c, PAL_ROCK_DARK, streak * 0.35 + smoothstep(-0.2, -0.7, n.y) * 0.25);
