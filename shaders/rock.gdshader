@@ -6,8 +6,8 @@ shader_type spatial;
 render_mode specular_disabled;
 #include "res://shaders/style.gdshaderinc"
 
-uniform sampler2D height_tex : filter_linear, repeat_disable;
-uniform sampler2D color_tex : source_color, filter_linear, repeat_disable;
+uniform sampler2D height_tex : filter_linear_mipmap, repeat_disable;
+uniform sampler2D color_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform vec2 origin;  // coin bas-gauche du couloir (m)
 uniform vec2 extent;  // taille du couloir (m)
 uniform vec2 texel;   // un pixel, en coordonnées de texture
@@ -24,13 +24,17 @@ void vertex() {
 }
 
 void fragment() {
-	float hx1 = texture(height_tex, UV + vec2(texel.x, 0.0)).r;
-	float hx0 = texture(height_tex, UV - vec2(texel.x, 0.0)).r;
-	float hy1 = texture(height_tex, UV + vec2(0.0, texel.y)).r;
-	float hy0 = texture(height_tex, UV - vec2(0.0, texel.y)).r;
+	// anticrénelage : quand un pixel d'écran couvre plusieurs pixels de la carte, on mesure la pente et la
+	// courbure à cette échelle (carte filtrée), et les traits trop fins pour l'écran s'effacent au lieu de scintiller
+	float fp = max(fwidth(UV.x) / texel.x, fwidth(UV.y) / texel.y);
+	vec2 tx = texel * max(1.0, fp);
+	float hx1 = texture(height_tex, UV + vec2(tx.x, 0.0)).r;
+	float hx0 = texture(height_tex, UV - vec2(tx.x, 0.0)).r;
+	float hy1 = texture(height_tex, UV + vec2(0.0, tx.y)).r;
+	float hy0 = texture(height_tex, UV - vec2(0.0, tx.y)).r;
 	if (wpos.y > cut_y) discard;
 	if (hole.z > hole.x && wpos.x > hole.x && wpos.x < hole.z && wpos.y > hole.y && wpos.y < hole.w) discard;
-	vec2 step_m = texel * extent * 2.0;
+	vec2 step_m = tx * extent * 2.0;
 	vec2 grad = vec2((hx1 - hx0) / step_m.x, (hy1 - hy0) / step_m.y);
 	vec3 n = normalize(vec3(-grad, 1.0));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
@@ -47,12 +51,13 @@ void fragment() {
 	vec2 t2 = step_m * 0.5;
 	float lap = (hx1 + hx0 - 2.0 * h0) / (t2.x * t2.x) + (hy1 + hy0 - 2.0 * h0) / (t2.y * t2.y);
 	// même mesure sur deux pixels : trait un peu plus épais, et les arêtes douces (petits rebords) se voient aussi
-	float lap2 = (texture(height_tex, UV + vec2(texel.x * 2.0, 0.0)).r + texture(height_tex, UV - vec2(texel.x * 2.0, 0.0)).r
-			- 2.0 * h0) / (4.0 * t2.x * t2.x) + (texture(height_tex, UV + vec2(0.0, texel.y * 2.0)).r
-			+ texture(height_tex, UV - vec2(0.0, texel.y * 2.0)).r - 2.0 * h0) / (4.0 * t2.y * t2.y);
+	float lap2 = (texture(height_tex, UV + vec2(tx.x * 2.0, 0.0)).r + texture(height_tex, UV - vec2(tx.x * 2.0, 0.0)).r
+			- 2.0 * h0) / (4.0 * t2.x * t2.x) + (texture(height_tex, UV + vec2(0.0, tx.y * 2.0)).r
+			+ texture(height_tex, UV - vec2(0.0, tx.y * 2.0)).r - 2.0 * h0) / (4.0 * t2.y * t2.y);
 	float near = 1.0 - smoothstep(8.0, 24.0, length(VERTEX));
 	float ridge = max(-lap, -lap2);  // arête qui avance : prise potentielle, trait plus marqué
 	ink = max(ink, max(smoothstep(14.0, 32.0, abs(lap)), smoothstep(6.0, 14.0, ridge)) * near);
+	ink *= 1.0 - smoothstep(1.5, 3.5, fp);  // trait plus fin qu'un pixel : estompé
 	c = mix(c, PAL_INK, ink * 0.75);
 	// granit plus chaud en bas, plus froid et clair en haut
 	float alt = clamp(wpos.y / 30.0, 0.0, 1.0);

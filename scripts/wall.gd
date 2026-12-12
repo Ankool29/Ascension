@@ -681,6 +681,8 @@ func _bake() -> void:
 
 
 func _make_textures() -> void:
+	_himg.generate_mipmaps()  # carte filtrée au loin : moins de crénelage
+	_cimg.generate_mipmaps()
 	_htex = ImageTexture.create_from_image(_himg)
 	_ctex = ImageTexture.create_from_image(_cimg)
 
@@ -1101,12 +1103,14 @@ func _chalk_spot(c: Vector2, seed_i: int) -> void:
 
 func _upload_color() -> void:
 	_cimg.set_data(_w, _hh, false, Image.FORMAT_RGBA8, _col)
+	_cimg.generate_mipmaps()
 	_ctex.update(_cimg)
 
 
 func _upload_height() -> void:
 	var img := Image.create_from_data(_w, _hh, false, Image.FORMAT_RF, _h.to_byte_array())
 	img.convert(Image.FORMAT_RH)
+	img.generate_mipmaps()
 	_htex.update(img)
 
 

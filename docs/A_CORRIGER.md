@@ -36,3 +36,4 @@
 - À voir sur téléphone : durée du premier lancement (calcul de toute la falaise, puis cache).
 - Corrigé : magnésie en gros pavés blancs : petite trace irrégulière de quelques centimètres (`_chalk_spot`).
 - Corrigé : arêtes peu visibles sur les pans lisses : trait plus épais et arêtes douces encrées (rock.gdshader).
+- Corrigé : crénelage de la falaise : MSAA 4x, cartes filtrées au loin (mipmaps), pente et traits mesurés à l'échelle du pixel, traits trop fins estompés.
