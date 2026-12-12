@@ -42,3 +42,6 @@
 - À voir : plus de prises sculptées (bacs de repos, prises de départ) : seulement les rebords de la roche et
   l'appui partout ; l'écaille friable repérée se voit par une tache rousse sous le rebord.
 - À voir sur téléphone : fluidité avec 1,2 million de triangles (tuiles fines dans les 18 m seulement).
+- Corrigé : grandes plaques vert-bleu à motif d'alvéoles sur la falaise : la marche du relief cachée derrière la
+  paroi passait devant la roche là où les blocs reculent. Marche repoussée à 5 m derrière, facettes limitées à 30 cm
+  de creux, herbe seulement sur les vrais replats et par touffes.

@@ -57,7 +57,7 @@ func height(x: float, z: float) -> float:
 	var c := cliff(x)
 	var f := zf(x)
 	var w := lerpf(60.0, 1.0, c)
-	var s := smoothstep(0.0, 1.0, (f - 3.0 * c - z) / w)
+	var s := smoothstep(0.0, 1.0, (f - 5.0 * c - z) / w)  # marche bien cachée derrière la roche (5 m)
 	var h := lerpf(_front(x, z), _back(x, z, f), s) if s > 0.0 and s < 1.0 else \
 			(_front(x, z) if s <= 0.0 else _back(x, z, f))
 	return h + _cone(x, z)

@@ -22,6 +22,7 @@ from make_rocks import vnoise3  # noqa: E402
 GAP = 0.006      # demi-largeur des joints ouverts (m)
 BEVEL = 0.03     # chanfrein des arêtes des joints ouverts
 DEPTH = 0.6      # épaisseur des blocs
+MAX_CUT = 0.3     # creux maximal d'une facette (m)
 MAXB = 6.0       # taille maximale d'un bloc fusionné (m)
 MERGE = 0.8     # probabilité qu'un joint soit fermé (cases fusionnées)
 
@@ -86,6 +87,9 @@ def fronts_for(pts, rng, seed):
 		d = (p - ctr) / max(np.linalg.norm(p - ctr), 1e-3) + rng.normal(0, 0.35, 2)
 		d /= np.linalg.norm(d)
 		tilt = rng.uniform(0.1, 0.42)
+		# la facette ne creuse pas le bloc de plus de MAX_CUT (sinon trou jusqu'au relief caché derrière)
+		reach = max(float(((pts - p) @ d).max()), 1e-3)
+		tilt = min(tilt, MAX_CUT / reach)
 		n = np.array([d[0] * tilt, d[1] * tilt, 1.0])
 		n /= np.linalg.norm(n)
 		fr.append((n, np.array([p[0], p[1], zfront(fr[:1], p[0], p[1])])))
@@ -236,16 +240,23 @@ def build(xa, xb, ya, yb, seed, clip=()):
 	for i in range(n):
 		groups.setdefault(uf(i), []).append(i)
 	parts = []
+	lost = []
 	for g, members in groups.items():
 		fr, z0 = fronts_for(np.vstack([pts[i] for i in members]), rng, seed)
 		tint = rng.uniform(0, 1)
 		for i in members:
 			opened = [not ((i, s) in shared and uf(shared[(i, s)]) == g) for s in range(len(cells[i]))]
 			m = piece(cells[i], opened, fr, z0, rng, clip)
+			if m is None:  # facettes trop creuses pour cette case : plan principal seul (sinon un trou dans la paroi)
+				m = piece(cells[i], opened, fr[:1], z0, rng, clip)
+			if m is None:  # case très fine : sans chanfrein
+				m = piece(cells[i], [False] * len(cells[i]), fr[:1], z0, rng, clip)
+			if m is None:
+				lost.append((i, pts[i].mean(0).round(1).tolist()))
 			if m is not None:
 				m.metadata["tint"] = tint
 				parts.append(m)
-	print(n, "cases,", len(groups), "blocs")
+	print(n, "cases,", len(groups), "blocs,", len(lost), "cases perdues", lost)
 	return parts
 
 

@@ -642,7 +642,7 @@ func edit_at(x: float, y: float, r := 0.25) -> int:
 
 
 ## Clé du cache : à augmenter (GEN) à chaque changement de la forme de la paroi ou des prises.
-const GEN := 2
+const GEN := 3
 
 
 static func _cache_key() -> int:

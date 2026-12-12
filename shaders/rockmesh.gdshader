@@ -45,7 +45,8 @@ void fragment() {
 	c = mix(c, pow(lc, vec3(2.2)), smoothstep(0.62, 0.7, lp) * lichen);
 	// liseré clair des dessus, herbe sur les replats
 	c = mix(c, PAL_RIM, smoothstep(0.55, 0.8, n.y) * 0.35);
-	c = mix(c, PAL_GRASS, smoothstep(0.8, 0.92, n.y) * grass);
+	// herbe : seulement sur les vrais replats, par touffes
+	c = mix(c, PAL_GRASS, smoothstep(0.88, 0.96, n.y) * step(0.55, st_noise(wpos.xz * 1.3)) * grass);
 	// tons par facette : chaque plan de taille garde sa nuance (lecture des volumes)
 	c *= 0.9 + 0.2 * st_hash(floor(n.xy * 3.0 + n.z * 7.0));
 	// creux et fissures sombres, encre sur les arêtes vives (couleurs de sommet du générateur)
