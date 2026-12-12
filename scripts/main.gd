@@ -25,7 +25,11 @@ var _study_off := 0.0   # hauteur regardée au-dessus du grimpeur (m)
 var _study_yaw := 0.0  # rotation autour de la paroi pendant l'étude (rad)
 var _study_k := 0.0     # 0 : caméra normale, 1 : caméra d'étude
 var _seen := {}         # prise friable -> secondes passées sous le regard
-var _chunks: Array = []  # [MeshInstance3D, vitesse, durée restante]
+var _chunks: Array = []
+var editor: Editor
+var editing := false
+var _btn_restart: Button
+var _btn_edit: Button  # [MeshInstance3D, vitesse, durée restante]
 
 
 func _ready() -> void:
@@ -262,6 +266,50 @@ func _ui() -> void:
 	btn.offset_bottom = 95
 	btn.pressed.connect(_restart)
 	layer.add_child(btn)
+	_btn_restart = btn
+	_btn_edit = Button.new()  # éditeur de paroi : au pied de la falaise ou en paroi
+	_btn_edit.text = "Éditer"
+	_btn_edit.add_theme_font_size_override("font_size", 26)
+	_btn_edit.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_btn_edit.offset_left = -240
+	_btn_edit.offset_top = 110
+	_btn_edit.offset_right = -20
+	_btn_edit.offset_bottom = 175
+	_btn_edit.pressed.connect(_enter_editor)
+	layer.add_child(_btn_edit)
+	editor = Editor.new()
+	editor.wall = wall
+	editor.cam = cam
+	layer.add_child(editor)
+	editor.try_route.connect(func(x: float) -> void:
+		_leave_editor()
+		_walk_at(Vector3(x, 0.0, wall.base_depth(x, 0.5) + 1.5), 0.0)
+		_start_climb())
+	editor.leave.connect(func() -> void:
+		_leave_editor()
+		_walk_at(Vector3(editor.cx, 0.0, wall.base_depth(editor.cx, 0.5) + 3.0), 0.0))
+
+
+func _enter_editor() -> void:
+	editing = true
+	var x := walker.pos.x if walking else climber.B.x
+	var y := 3.0 if walking else climber.B.y
+	climber.set_process(false)
+	walker.set_process(false)
+	walker.move = Vector2.ZERO
+	sticks.visible = false
+	sticks.set_process_input(false)
+	_btn_restart.visible = false
+	_btn_edit.visible = false
+	editor.open(x, y)
+
+
+func _leave_editor() -> void:
+	editing = false
+	editor.close()
+	sticks.visible = true
+	sticks.set_process_input(true)
+	_btn_restart.visible = true
 
 
 func _say(t: String) -> void:
@@ -292,6 +340,12 @@ func _chunk(pos: Vector3, n: Vector3) -> void:
 
 
 func _process(delta: float) -> void:
+	if editing:
+		mountain.follow(Vector3(editor.cx, 0.0, wall.base_depth(editor.cx, 0.0)))
+		_alt.text = ""
+		return
+	_btn_edit.visible = (walking and absf(walker.pos.x) < Wall.FX and walker.pos.y < 2.0 \
+			and walker.pos.z < wall.base_depth(walker.pos.x, 0.5) + 12.0) or (not walking and not climber.falling)
 	if walking:
 		walker.cam_yaw = yaw
 		sticks.climb_ok = walker.can_climb()

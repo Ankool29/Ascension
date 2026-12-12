@@ -94,6 +94,8 @@ func _ready() -> void:
 	if not _load_cache():
 		_bake()
 		_save_cache()
+	_h_base = _h.duplicate()
+	_load_edits()
 	_make_textures()
 	_build_coarse()
 	_build_fine()
@@ -733,6 +735,171 @@ func track(x: float, y := 6.0) -> void:
 
 func recenter_now(x: float) -> void:
 	track(x, 2.0)
+
+
+# --- Retouches à la main (éditeur de paroi) ---
+# Chaque bloc : { t: type, x, y, a: angle (rad), s: échelle } ; fissure : longueur selon s, sens selon a.
+# Les blocs sont posés sur la carte de hauteur générée (_h_base) ; la paroi générée et son cache ne changent pas.
+
+const EDIT_FILE := "res://data/voies.json"
+const EDIT_FALLBACK := "user://voies.json"
+const BLOCKS := ["rebord", "rebord_long", "reglette", "bac", "ecaille", "pincee", "trou", "fissure", "diedre",
+		"toit", "vire", "bosse", "creux", "gomme"]
+var edits: Array = []
+var _h_base := PackedFloat32Array()
+var _off := {}  # prises générées effacées par la gomme (et appuis périmés) : plus proposées
+
+
+func _load_edits() -> void:
+	for path in [EDIT_FILE, EDIT_FALLBACK]:
+		if FileAccess.file_exists(path):
+			var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+			if d is Array:
+				edits = d
+				_apply_edits()
+				return
+
+
+func save_edits() -> void:
+	var txt := JSON.stringify(edits, "\t")
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://data"))
+	for path in [EDIT_FILE, EDIT_FALLBACK]:  # dans le projet (à partager) et une copie de secours dans l'appli
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f != null:
+			f.store_string(txt)
+
+
+## Remplace les retouches et met la paroi à jour (carte de hauteur, appuis, textures).
+func set_edits(list: Array) -> void:
+	edits = list
+	_apply_edits()
+	_upload_height()
+
+
+func _apply_edits() -> void:
+	_h = _h_base.duplicate()
+	_off.clear()
+	for i in hold_pos.size():
+		if hold_shape[i] == -2:
+			_off[i] = true  # appuis de roche d'avant : périmés
+	for pass_i in 2:  # la gomme d'abord, puis les reliefs posés par-dessus
+		for b: Dictionary in edits:
+			if (b.t == "gomme") != (pass_i == 0):
+				continue
+			var r := _edit_rect(b)
+			var i0 := maxi(0, int((r.position.x - _x0) / FSTEP))
+			var i1 := mini(_w - 1, int(ceil((r.end.x - _x0) / FSTEP)))
+			var j0 := maxi(0, int((r.position.y - FY0) / FSTEP))
+			var j1 := mini(_hh - 1, int(ceil((r.end.y - FY0) / FSTEP)))
+			for j in range(j0, j1 + 1):
+				var y := FY0 + j * FSTEP
+				for k in range(i0, i1 + 1):
+					var x := _x0 + k * FSTEP
+					var o := j * _w + k
+					if b.t == "gomme":
+						var w := _edit_soft(b, x, y)
+						if w > 0.0:
+							_h[o] = lerpf(_h[o], _smooth_rock(x, y), w)
+					else:
+						_h[o] += _edit_dz(b, x, y)
+			if b.t == "gomme":
+				for i in holds_in(Vector3(b.x, b.y, 0.0), 0.75 * float(b.s)):
+					if _edit_soft(b, hold_pos[i].x, hold_pos[i].y) > 0.5:
+						_off[i] = true
+	for i in hold_pos.size():  # prises générées : recollées à la roche retouchée
+		if not _off.has(i):
+			hold_pos[i].z = maxf(hold_pos[i].z, depth(hold_pos[i].x, hold_pos[i].y - 0.01) + 0.01)
+
+
+## Roche lisse (sans blocs, joints ni prises) : ce que laisse la gomme.
+func _smooth_rock(x: float, y: float) -> float:
+	var e := maxf(absf(x) - FLANK_X, 0.0)
+	return _profile(clampf(y, -2.0, TOP)) + 0.3 * sin(x * 0.45 + y * 0.17) + noise.get_noise_2d(x, y) * 0.07 - 0.012 * e * e
+
+
+func _edit_rect(b: Dictionary) -> Rect2:
+	var r := 0.6 * float(b.s)
+	match String(b.t):
+		"rebord_long", "diedre", "fissure":
+			r = 1.1 * float(b.s)
+		"vire", "toit":
+			r = 1.4 * float(b.s)
+		"bosse", "creux", "gomme":
+			r = 1.0 * float(b.s)
+	return Rect2(float(b.x) - r, float(b.y) - r, 2.0 * r, 2.0 * r)
+
+
+func _edit_local(b: Dictionary, x: float, y: float) -> Vector2:
+	var d := Vector2(x - float(b.x), y - float(b.y)).rotated(-float(b.a))
+	return d / float(b.s)
+
+
+## Gomme : poids de lissage (1 au centre, s'estompe au bord).
+func _edit_soft(b: Dictionary, x: float, y: float) -> float:
+	return 1.0 - smoothstep(0.45, 0.75, _edit_local(b, x, y).length())
+
+
+## Rebord : la roche avance en rampe sous la ligne v = 0, puis recule net au-dessus (on tient le bord).
+static func _lip(u: float, v: float, half: float, d: float, t: float) -> float:
+	var end := 1.0 - smoothstep(half - 0.04, half + 0.02, absf(u))
+	if end <= 0.0 or v < -t or v > 0.012:
+		return 0.0
+	return d * end * (clampf((v + t) / t, 0.0, 1.0) if v <= 0.0 else 1.0 - v / 0.012)
+
+
+## Relief d'un bloc (m, vers le grimpeur) au point (x, y).
+func _edit_dz(b: Dictionary, x: float, y: float) -> float:
+	var q := _edit_local(b, x, y)
+	var u := q.x
+	var v := q.y
+	var sc := float(b.s)
+	match String(b.t):
+		"rebord":
+			return _lip(u, v, 0.14, 0.035, 0.1) * sc
+		"rebord_long":
+			return _lip(u, v + 0.012 * sin(u * 9.0), 0.45, 0.03, 0.1) * sc
+		"reglette":
+			return _lip(u, v, 0.1, 0.018, 0.05) * sc
+		"bac":
+			var cup := -0.025 * exp(-(u * u) / 0.01 - pow((v - 0.03) / 0.025, 2.0))
+			return (_lip(u, v, 0.15, 0.065, 0.12) + cup) * sc
+		"ecaille":
+			return _lip(u, v - 0.25 * u, 0.12, 0.04, 0.16) * sc
+		"pincee":
+			return 0.055 * exp(-(u * u) / 0.004 - (v * v) / 0.012) * sc
+		"trou":
+			return -0.05 * exp(-(u * u + v * v) / 0.0016) * sc
+		"fissure":
+			var t := clampf(v, -0.5, 0.5)
+			var dd := Vector2(u, v - t).length()
+			var taper := 1.0 - smoothstep(0.35, 0.5, absf(v))
+			return -0.09 * taper * exp(-pow(dd / 0.025, 2.0)) * sc
+		"diedre":
+			var side := smoothstep(-0.015, 0.015, u) * (1.0 - smoothstep(0.85, 1.0, absf(v)))
+			return 0.22 * side * (1.0 - smoothstep(0.0, 0.9, u)) * sc
+		"toit":
+			var body := smoothstep(-0.03, 0.0, v) * (1.0 - smoothstep(0.35, 0.45, v))
+			return 0.3 * body * (1.0 - smoothstep(0.9, 1.1, absf(u))) * sc
+		"vire":
+			var shelf := clampf((v + 0.5) / 0.48, 0.0, 1.0) * (1.0 if v <= 0.0 else maxf(0.0, 1.0 - v / 0.03))
+			return 0.32 * shelf * (1.0 - smoothstep(1.0, 1.25, absf(u))) * sc
+		"bosse":
+			return 0.12 * exp(-(u * u + v * v) / 0.12) * sc
+		"creux":
+			return -0.12 * exp(-(u * u + v * v) / 0.12) * sc
+	return 0.0
+
+
+## Bloc posé le plus proche de (x, y) à moins de r, ou -1.
+func edit_at(x: float, y: float, r := 0.25) -> int:
+	var best := -1
+	var bd := r
+	for k in edits.size():
+		var d := Vector2(float(edits[k].x) - x, float(edits[k].y) - y).length()
+		if d < bd:
+			bd = d
+			best = k
+	return best
 
 
 ## Clé du cache : à augmenter (GEN) à chaque changement de la forme de la paroi ou des prises.
@@ -1491,7 +1658,7 @@ func holds_in(center: Vector3, radius: float) -> Array[int]:
 			var key := Vector2i(gx, gy)
 			if _grid.has(key):
 				for i: int in _grid[key]:
-					if hold_alive[i] and hold_pos[i].distance_to(center) <= radius:
+					if hold_alive[i] and not _off.has(i) and hold_pos[i].distance_to(center) <= radius:
 						out.append(i)
 	return out
 

@@ -1,4 +1,4 @@
-# Étape 16 — éditeur de paroi (à valider)
+# Étape 16 — éditeur de paroi (validée)
 
 ## Idée
 - La paroi générée sert de point de départ ; le joueur la retouche dans le jeu, sur le téléphone, en posant des
@@ -27,3 +27,10 @@
 ## Comment tester
 - Éditer une zone lisse, poser quelques rebords et une fissure, Essayer, grimper la voie, relancer le jeu :
   les retouches sont toujours là.
+
+## Fait
+- Bouton « Éditer » au pied de la falaise et en paroi ; quatorze blocs ; gestes au doigt ; annuler / refaire ;
+  Essayer (départ au pied, à l'endroit regardé) ; Quitter (retour à pied).
+- Retouches dans `data/voies.json` (et copie dans l'appli) ; la commande de mise à jour ne doit pas l'effacer
+  (`--exclude data/`).
+- Pas encore : écaille friable (l'écaille posée est solide), vire posée sans repos spécial (on y tient comme sur un bac).
