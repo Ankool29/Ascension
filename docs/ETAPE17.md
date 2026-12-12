@@ -31,3 +31,14 @@
   avant de toucher au jeu.
 - 17b : toute la falaise en rochers, carte de hauteur et prises tirées des rochers, cache.
 - 17c : l'éditeur pose des rochers ; plus tard, les autres barres de la montagne avec la même bibliothèque.
+
+## Fait
+- 17a : après la maquette en rochers empilés (« mur de pierre sèche »), la falaise est une **roche fracturée**
+  (`assets_src/make_pan.py`) : colonnes aux bords inclinés, bancs propres à chaque colonne, joints, fractures
+  obliques ; les cases voisines sont souvent **fusionnées** (mêmes plans de taille, joint invisible) ; chaque bloc est
+  un prisme convexe taillé à l'avant par des plans ; joints ouverts chanfreinés.
+- 17b : `assets_src/make_cliff.py` pose cette roche sur la roche lisse du jeu (`Wall.base_depth`, exportée par
+  `tools/export_base.gd`), ajoute les vires, écrit `rock/falaise_mesh.bin` (tuiles de 6 m, fines de près, allégées
+  au-delà de 18 m) et `rock/falaise_h.bin` (carte de hauteur tirée du maillage). Le jeu charge les deux ; les prises
+  sont les rebords de la roche (dont 12 % friables), plus aucune prise sculptée. Pour régénérer : exporter la base,
+  lancer le script, augmenter `Wall.GEN`.

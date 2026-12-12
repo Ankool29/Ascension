@@ -7,7 +7,11 @@ render_mode specular_disabled;
 
 uniform float tint = 0.0;       // nuance du rocher (−1 à 1)
 uniform float lichen = 0.35;
-uniform float grass = 0.0;
+uniform float grass = 0.5;
+// traces laissées sur la roche (magnésie, écailles repérées) : carte grise (0,5 = rien) multipliée à la couleur
+uniform sampler2D marks_tex : filter_linear_mipmap, repeat_disable;
+uniform vec2 marks_origin = vec2(-30.0, -1.0);
+uniform vec2 marks_extent = vec2(0.0);
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -16,7 +20,7 @@ varying vec3 edge;
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	edge = COLOR.rgb;
+	edge = CUSTOM0.rgb;
 }
 
 // biplanaire : les deux plans les plus face à la normale
@@ -31,7 +35,7 @@ float bip(vec3 p, vec3 n, float f) {
 
 void fragment() {
 	vec3 n = normalize(wnrm);
-	vec3 c = PAL_ROCK * (0.92 + 0.06 * (tint + edge.b * 2.0 - 1.0) + 0.14 * bip(wpos, n, 0.6) + 0.08 * bip(wpos, n, 3.0));
+	vec3 c = PAL_ROCK * (0.84 + 0.06 * (tint + edge.b * 2.0 - 1.0) + 0.14 * bip(wpos, n, 0.6) + 0.08 * bip(wpos, n, 3.0));
 	// coulures sombres : bandes verticales irrégulières, plus fortes sous les surplombs (face vers le bas)
 	float streak = smoothstep(0.55, 0.8, st_noise(vec2(wpos.x * 2.2 + wpos.z * 1.3, wpos.y * 0.15)));
 	c = mix(c, PAL_ROCK_DARK, streak * 0.35 + smoothstep(-0.2, -0.7, n.y) * 0.25);
@@ -49,6 +53,12 @@ void fragment() {
 	float dist = length(wpos - CAMERA_POSITION_WORLD);
 	float ink = smoothstep(0.35, 0.75, edge.r) * (1.0 - smoothstep(8.0, 30.0, dist));
 	c = mix(c, PAL_INK, ink * 0.9);
+	if (marks_extent.x > 0.0) {
+		vec2 muv = (wpos.xy - marks_origin) / marks_extent;
+		if (muv.x > 0.0 && muv.x < 1.0 && muv.y > 0.0 && muv.y < 1.0) {
+			c *= texture(marks_tex, muv).rgb / 0.502;
+		}
+	}
 	ALBEDO = c;
 }
 

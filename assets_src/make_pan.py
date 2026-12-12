@@ -21,15 +21,18 @@ from make_rocks import vnoise3  # noqa: E402
 
 GAP = 0.006      # demi-largeur des joints ouverts (m)
 BEVEL = 0.03     # chanfrein des arêtes des joints ouverts
-DEPTH = 0.9      # épaisseur des blocs
+DEPTH = 0.6      # épaisseur des blocs
 MAXB = 6.0       # taille maximale d'un bloc fusionné (m)
 MERGE = 0.8     # probabilité qu'un joint soit fermé (cases fusionnées)
+
+
+SURF = [1.2, 0.4]  # amplitude des grands bombements (la falaise du jeu en a déjà : make_cliff les réduit)
 
 
 def surf(x, y, seed):
 	"""Surface globale de la falaise : grands bombements, dièdres doux."""
 	p = np.array([[x, y, 0.0]])
-	return float(vnoise3(p, 0.09, seed)[0]) * 1.2 + float(vnoise3(p, 0.3, seed + 5)[0]) * 0.4
+	return float(vnoise3(p, 0.09, seed)[0]) * SURF[0] + float(vnoise3(p, 0.3, seed + 5)[0]) * SURF[1]
 
 
 def cheb(A, b):
@@ -89,8 +92,8 @@ def fronts_for(pts, rng, seed):
 	return fr, z0
 
 
-def piece(sides, opened, fr, z0, rng):
-	hs = []
+def piece(sides, opened, fr, z0, rng, clip=()):
+	hs = [list(c) for c in clip]
 	for (n2, c), op in zip(sides, opened):
 		hs.append([n2[0], n2[1], 0.0, -(c - (GAP if op else 0.0))])
 	hs.append([0, 0, -1.0, z0 - DEPTH])
@@ -130,21 +133,24 @@ def piece(sides, opened, fr, z0, rng):
 	return m
 
 
-def main(out, w=12.0, h=11.0, seed=1):
+def build(xa, xb, ya, yb, seed, clip=()):
+	"""Blocs (maillages convexes, profondeur locale autour de 0) couvrant [xa, xb] × [ya, yb]."""
 	rng = np.random.default_rng(seed)
+	w = xb - xa
+	h = yb - ya
 	# 1) cases : colonnes aux bords inclinés, chacune avec ses propres bancs (les lignes horizontales ne
 	#    traversent pas tout le pan), joints verticaux, fractures obliques
 	cells = []
-	cx = [-w / 2]
-	while cx[-1] < w / 2:
+	cx = [xa]
+	while cx[-1] < xb:
 		cx.append(cx[-1] + rng.uniform(2.0, 5.0))
 	csl = [rng.normal(0, 0.25) for _ in cx]
-	ym = h / 2
+	ym = (ya + yb) / 2
 	for c in range(len(cx) - 1):
 		cl = (np.array([-1.0, csl[c]]), -cx[c] + csl[c] * ym)
 		cr = (np.array([1.0, -csl[c + 1]]), cx[c + 1] - csl[c + 1] * ym)
-		y, t = -0.5, 0.0
-		while y + t * cx[c] < h:
+		y, t = ya, 0.0
+		while y + t * cx[c] < yb:
 			bh = rng.uniform(0.8, 3.5)
 			t1 = rng.uniform(-0.25, 0.25)
 			xm = (cx[c] + cx[c + 1]) / 2
@@ -186,13 +192,25 @@ def main(out, w=12.0, h=11.0, seed=1):
 	n = len(cells)
 	# 2) voisins : côtés sur la même droite, orientés en sens contraire, qui se chevauchent
 	shared = {}
+	bucket = {}
+	for i in range(n):
+		lo, hi = np.floor(pts[i].min(0) - 0.1).astype(int), np.floor(pts[i].max(0) + 0.1).astype(int)
+		for gx in range(lo[0], hi[0] + 1):
+			for gy in range(lo[1], hi[1] + 1):
+				bucket.setdefault((gx, gy), set()).add(i)
+	near = [set() for _ in range(n)]
+	for b in bucket.values():
+		for i in b:
+			near[i] |= b
 	for i in range(n):
 		for si, (a, ca) in enumerate(cells[i]):
 			t = np.array([-a[1], a[0]])
 			pi_ = pts[i][np.abs(pts[i] @ a - ca) < 1e-4] @ t
 			if len(pi_) < 2:
 				continue
-			for j in range(i + 1, n):
+			for j in sorted(near[i]):
+				if j <= i:
+					continue
 				for sj, (b, cb) in enumerate(cells[j]):
 					if a @ b < -0.999 and abs(ca + cb) < 1e-6:
 						pj = pts[j][np.abs(pts[j] @ b - cb) < 1e-4] @ t
@@ -223,11 +241,16 @@ def main(out, w=12.0, h=11.0, seed=1):
 		tint = rng.uniform(0, 1)
 		for i in members:
 			opened = [not ((i, s) in shared and uf(shared[(i, s)]) == g) for s in range(len(cells[i]))]
-			m = piece(cells[i], opened, fr, z0, rng)
+			m = piece(cells[i], opened, fr, z0, rng, clip)
 			if m is not None:
 				m.metadata["tint"] = tint
 				parts.append(m)
 	print(n, "cases,", len(groups), "blocs")
+	return parts
+
+
+def main(out, w=12.0, h=11.0, seed=1):
+	parts = build(-w / 2, w / 2, -0.5, h, seed)
 	# 4) détail : maillage fin, bosselé le long des faces avant ; couleurs : arête (encre), creux, nuance
 	out_parts = []
 	for m in parts:

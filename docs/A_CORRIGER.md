@@ -37,3 +37,8 @@
 - Corrigé : magnésie en gros pavés blancs : petite trace irrégulière de quelques centimètres (`_chalk_spot`).
 - Corrigé : arêtes peu visibles sur les pans lisses : trait plus épais et arêtes douces encrées (rock.gdshader).
 - Corrigé : crénelage de la falaise : MSAA 4x, cartes filtrées au loin (mipmaps), pente et traits mesurés à l'échelle du pixel, traits trop fins estompés.
+- Étape 17b : la falaise est un maillage de roche fracturée. À voir : l'éditeur pose encore ses blocs dans la
+  carte de hauteur seulement (ils se tiennent mais ne se voient plus) : à refaire en 17c (poser des blocs de roche).
+- À voir : plus de prises sculptées (bacs de repos, prises de départ) : seulement les rebords de la roche et
+  l'appui partout ; l'écaille friable repérée se voit par une tache rousse sous le rebord.
+- À voir sur téléphone : fluidité avec 1,2 million de triangles (tuiles fines dans les 18 m seulement).
