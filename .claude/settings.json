@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./**/*.png)",
+      "Read(./**/*.jpg)",
+      "Read(./**/*.import)",
+      "Read(./**/*.res)",
+      "Read(./**/*.bin)",
+      "Read(./**/*.glb)",
+      "Read(./**/*.uid)"
+    ]
+  }
+}

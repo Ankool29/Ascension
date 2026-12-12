@@ -28,5 +28,8 @@ Godot 4.5, GDScript, cible mobile (Galaxy S25 Ultra, portrait). Le joueur parle 
 - `docs/CONCEPTION.md` : décisions de conception. `docs/ETAPEx.md` : cahiers d'étape. Lis seulement le cahier de l'étape en cours.
 
 ## Test
-Le joueur teste sur téléphone : `git pull` puis ouverture dans l'éditeur Godot Android.
-Claude peut lancer Godot 4.5 sous Xvfb (rendu Mobile via Vulkan lavapipe, paquet mesa-vulkan-drivers) pour vérifier et faire des captures.
+Le joueur teste sur téléphone : `maj-ascension` dans Termux (pull + copie vers le stockage sans `data/`), puis ▶ dans l'éditeur Godot Android.
+Ici : Godot 4.5 dans `/tmp/godot/` (à retélécharger si absent). Toujours `timeout` (< 600 s) et `< /dev/null`.
+- Après un nouveau `class_name`, un modèle ou un shader : `--headless --import` d'abord (sinon classe inconnue ou modèle périmé) ; une erreur de syntaxe bloque Godot jusqu'au timeout, la chercher dans la sortie de l'import (`grep "SCRIPT ERROR"`).
+- Captures : `xvfb-run` en 540×960 (rendu Mobile, lavapipe), plusieurs vues collées en une seule image (PIL) avant de la regarder. Scripts de capture dans `tools/` (exclu de git) : `v17.gd` (marche, grimpe, proche), `bot3.gd` (robot naïf, `BOTX=x`), `maquette.gd`.
+- Régénérer la falaise : `tools/export_base.gd` puis `python3 assets_src/make_cliff.py` (~30 s), puis augmenter `Wall.GEN`.
