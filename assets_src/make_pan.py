@@ -29,7 +29,7 @@ MERGE = 0.8     # probabilité qu'un joint soit fermé (cases fusionnées)
 def surf(x, y, seed):
 	"""Surface globale de la falaise : grands bombements, dièdres doux."""
 	p = np.array([[x, y, 0.0]])
-	return float(vnoise3(p, 0.09, seed)[0]) * 0.9 + float(vnoise3(p, 0.3, seed + 5)[0]) * 0.25
+	return float(vnoise3(p, 0.09, seed)[0]) * 1.2 + float(vnoise3(p, 0.3, seed + 5)[0]) * 0.4
 
 
 def cheb(A, b):
@@ -79,10 +79,10 @@ def fronts_for(pts, rng, seed):
 	n = np.array([-gx + rng.normal(0, 0.06), -gy + rng.normal(0.02, 0.06), 1.0])
 	fr = [(n / np.linalg.norm(n), np.array([ctr[0], ctr[1], z0]))]
 	for _ in range(int(min(16, 4 + size[0] * size[1] * 0.7 + rng.integers(0, 3)))):
-		p = ctr + (pts[rng.integers(len(pts))] - ctr) * rng.uniform(0.5, 0.95)
+		p = ctr + (pts[rng.integers(len(pts))] - ctr) * rng.uniform(0.6, 0.95)
 		d = (p - ctr) / max(np.linalg.norm(p - ctr), 1e-3) + rng.normal(0, 0.35, 2)
 		d /= np.linalg.norm(d)
-		tilt = rng.uniform(0.08, 0.5)
+		tilt = rng.uniform(0.1, 0.42)
 		n = np.array([d[0] * tilt, d[1] * tilt, 1.0])
 		n /= np.linalg.norm(n)
 		fr.append((n, np.array([p[0], p[1], zfront(fr[:1], p[0], p[1])])))
@@ -132,40 +132,54 @@ def piece(sides, opened, fr, z0, rng):
 
 def main(out, w=12.0, h=11.0, seed=1):
 	rng = np.random.default_rng(seed)
-	# 1) cases : bancs, joints verticaux inclinés, fractures obliques
+	# 1) cases : colonnes aux bords inclinés, chacune avec ses propres bancs (les lignes horizontales ne
+	#    traversent pas tout le pan), joints verticaux, fractures obliques
 	cells = []
-	y = -0.5
-	bands = []
-	while y < h:
-		bh = rng.uniform(0.8, 3.0)
-		bands.append((y, y + bh, rng.uniform(-0.1, 0.1)))
-		y += bh
-	lims = [(bands[0][0], 0.0)] + [(b[1], b[2]) for b in bands]
-	for k in range(len(bands)):
-		(y0, t0), (y1, t1) = lims[k], lims[k + 1]
-		x = -w / 2
-		xs = [x]
-		while x < w / 2:
-			x += rng.uniform(0.8, 3.2)
-			xs.append(x)
-		sl = [rng.normal(0, 0.3) for _ in xs]
-		ym = (y0 + y1) / 2
-		for j in range(len(xs) - 1):
-			raw = [
-				(np.array([t0, -1.0]), -y0),
-				(np.array([1.0, -sl[j + 1]]), xs[j + 1] - sl[j + 1] * ym),
-				(np.array([-t1, 1.0]), y1),
-				(np.array([-1.0, sl[j]]), -xs[j] + sl[j] * ym),
-			]
-			sides = [(s[0] / np.linalg.norm(s[0]), s[1] / np.linalg.norm(s[0])) for s in raw]
-			if rng.random() < 0.25:
-				a = rng.uniform(0, math.pi)
-				d = np.array([math.cos(a), math.sin(a)])
-				c0 = np.array([(xs[j] + xs[j + 1]) / 2, ym])
-				for sgn in (1, -1):
-					cells.append(sides + [(d * sgn, float(d @ c0) * sgn)])
-			else:
+	cx = [-w / 2]
+	while cx[-1] < w / 2:
+		cx.append(cx[-1] + rng.uniform(2.0, 5.0))
+	csl = [rng.normal(0, 0.25) for _ in cx]
+	ym = h / 2
+	for c in range(len(cx) - 1):
+		cl = (np.array([-1.0, csl[c]]), -cx[c] + csl[c] * ym)
+		cr = (np.array([1.0, -csl[c + 1]]), cx[c + 1] - csl[c + 1] * ym)
+		y, t = -0.5, 0.0
+		while y + t * cx[c] < h:
+			bh = rng.uniform(0.8, 3.5)
+			t1 = rng.uniform(-0.25, 0.25)
+			xm = (cx[c] + cx[c + 1]) / 2
+			y1 = y + t * xm + bh - t1 * xm  # au milieu de la colonne, le banc fait bh de haut
+			bot = (np.array([t, -1.0]), -y)
+			top = (np.array([-t1, 1.0]), y1)
+			# joints verticaux dans la colonne (parfois aucun)
+			js = [cl]
+			x = cx[c]
+			inner = []
+			while True:
+				x += rng.uniform(1.0, 3.0)
+				if x > cx[c + 1] - 0.6:
+					break
+				inner.append(x)
+			yc = y + bh / 2
+			for xj in inner:
+				sj = rng.normal(0, 0.3)
+				js.append((np.array([1.0, -sj]), xj - sj * yc))
+			js.append(cr)
+			for j in range(len(js) - 1):
+				left = js[j] if j == 0 else (-js[j][0], -js[j][1])
+				raw = [bot, js[j + 1], top, left]
+				sides = [(q[0] / np.linalg.norm(q[0]), q[1] / np.linalg.norm(q[0])) for q in raw]
+				if rng.random() < 0.25:
+					a_ = rng.uniform(0, math.pi)
+					d = np.array([math.cos(a_), math.sin(a_)])
+					pc = poly(sides)
+					if pc is not None:
+						c0 = pc.mean(0)
+						for sgn in (1, -1):
+							cells.append(sides + [(d * sgn, float(d @ c0) * sgn)])
+						continue
 				cells.append(sides)
+			y, t = y1, t1  # y : ordonnée de la limite en x = 0
 	pts = [poly(c) for c in cells]
 	cells = [c for c, p in zip(cells, pts) if p is not None]
 	pts = [p for p in pts if p is not None]
@@ -222,7 +236,7 @@ def main(out, w=12.0, h=11.0, seed=1):
 		v = m.vertices.copy()
 		vn = m.vertex_normals
 		front = np.clip(vn[:, 2] * 2 - 0.4, 0, 1)
-		bump = vnoise3(v, 0.5, seed) * 0.05 + vnoise3(v, 1.4, seed + 4) * 0.025 + vnoise3(v, 3.5, seed + 3) * 0.012 + vnoise3(v, 7.0, seed + 1) * 0.004
+		bump = vnoise3(v, 0.3, seed + 7) * 0.12 + vnoise3(v, 0.7, seed) * 0.05 + vnoise3(v, 1.4, seed + 4) * 0.025 + vnoise3(v, 3.5, seed + 3) * 0.012 + vnoise3(v, 7.0, seed + 1) * 0.004
 		v += vn * (bump * front)[:, None]
 		m.vertices = v
 		m = trimesh.graph.smooth_shade(m, angle=math.radians(30))
