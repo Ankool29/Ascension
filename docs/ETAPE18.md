@@ -47,3 +47,8 @@ du poids et des gestes, mais elle ne décide jamais si une prise est tenue. On n
 
 ## Hors étape
 Son (souffle, chaussons, mousquetons), vibrations, survie, météo : étapes suivantes (`docs/FEUILLE_DE_ROUTE.md`).
+
+## Fait
+- 18a : couche de présentation `Climber._present` (corps en retard, assis au repos, membres décollés qui reviennent
+  en arc, regard) ; `ClimberLook` : tête et cou tournés vers `look_at_p`, doigts selon `grip` (crochet, arqués, à
+  plat) fermés progressivement ; pied à plat en adhérence. Robot : monte comme avant.

@@ -35,6 +35,10 @@ var _coil: MeshInstance3D
 var _belt: MeshInstance3D
 var _bag: MeshInstance3D
 var _gear: Array[MeshInstance3D] = []
+var look_at_p := Vector3.INF  # point regardé (Vector3.INF : droit vers la paroi)
+var grip := [0, 0]            # par main : 0 ouverte, 1 crochet (bac), 2 doigts arqués, 3 paume à plat
+var _fing := [Vector2(0.25, 0.2), Vector2(0.25, 0.2)]
+const GRIP_ANG := [Vector2(0.25, 0.2), Vector2(1.4, 1.3), Vector2(1.0, 0.75), Vector2(0.08, 0.05)]
 
 
 func _ready() -> void:
@@ -149,18 +153,26 @@ func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Ve
 	var cp := p
 	var qc := _pose("chest", p, _frame(u, rc))
 	p += qc * (_at("neck") - _at("chest"))
-	_pose("neck", p, _frame(u, rc))
+	# la tête tourne vers le point regardé (au plus ~60°), le cou prend la moitié du mouvement
+	var lr := Basis()
+	if look_at_p != Vector3.INF:
+		var d := (look_at_p - p).normalized()
+		var ax := (-nc).cross(d)
+		if ax.length() > 0.001:
+			lr = Basis(ax.normalized(), minf((-nc).angle_to(d), 0.8))
+	var half := Basis(lr.get_rotation_quaternion().slerp(Quaternion.IDENTITY, 0.5))
+	_pose("neck", p, _frame(half * u, half * rc))
 	p += qc * (_at("head") - _at("neck"))
 	var hp := p
-	_pose("head", p, _frame(u, rc))
-	var head := hp + qc * (HEADC - _at("head"))
-	var face := -nc  # le grimpeur regarde la paroi
-	_helmet.transform = Transform3D(Basis(rc, u, face) * 0.95, head + u * 0.005 + face * 0.03)
+	var qhd := _pose("head", p, _frame(lr * u, lr * rc))
+	var head := hp + qhd * (HEADC - _at("head"))
+	var face := lr * -nc  # le grimpeur regarde la paroi, ou ce qu'il vise
+	_helmet.transform = Transform3D(Basis(lr * rc, lr * u, face) * 0.95, head + lr * u * 0.005 + face * 0.03)
 	var squint := lerpf(1.0, 0.35, clampf((tired - 0.6) / 0.3, 0.0, 1.0))  # yeux plissés à bout de forces
 	for k in 2:
 		var e := EYE * Vector3(1.0 if k == 0 else -1.0, 1.0, 1.0)
-		var eb := Basis(rc * 0.011, u * (0.012 * squint), face * 0.008)
-		_eyes[k].transform = Transform3D(eb, hp + qc * (e - _at("head")) - face * 0.004)
+		var eb := Basis(lr * rc * 0.011, lr * u * (0.012 * squint), face * 0.008)
+		_eyes[k].transform = Transform3D(eb, hp + qhd * (e - _at("head")) - face * 0.004)
 	for i in 4:
 		var s: String = SIDES[i % 2]
 		var root: Vector3 = roots[i]
@@ -185,8 +197,10 @@ func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Ve
 			var fh := _frame(fd, pn.cross(fd) * (1.0 if i == 0 else -1.0))
 			var qh := _pose("hand." + s, w, fh)
 			var sg := signf(fh.z.dot(pn))
-			var a1 := (1.4 if closed[i] else 0.25) * sg
-			var a2 := (1.3 if closed[i] else 0.2) * sg
+			var g: Vector2 = GRIP_ANG[grip[i] if closed[i] else 0]
+			_fing[i] = (_fing[i] as Vector2).lerp(g, 0.3)  # les doigts se ferment en quelques images
+			var a1: float = _fing[i].x * sg
+			var a2: float = _fing[i].y * sg
 			var kn: Vector3 = w + qh * (_at("fing1." + s) - _at("hand." + s))
 			var r1 := Basis(fh.x, a1)
 			_pose("fing1." + s, kn, r1 * fh)

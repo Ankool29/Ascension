@@ -97,6 +97,18 @@ var _place_spot := Vector3.ZERO
 var _place_n := Vector3.BACK
 var _elev: Array[float] = [0.0, 0.0]  # élévation de l'omoplate de chaque bras (0 à 1)
 var tiptoe := false  # sur la pointe des pieds
+# présentation (étape 18) : ce qu'on voit suit la pose du jeu avec retard, poids et gestes, sans rien décider
+const LIFT := 0.06        # la main ou le pied qui bouge se décolle de la roche (m)
+const LIMB_RATE := 15.0   # vitesse de rattrapage des membres affichés (1/s)
+const BODY_LAG := 6.0     # vitesse de rattrapage du corps affiché (1/s)
+var _dt := 0.016
+var _vis_ok := false
+var _vis_end: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+var _vis_off := Vector3.ZERO
+var _vis_b := Vector3.ZERO
+var _vis_look := Vector3.ZERO
+var _rest_t := 0.0
+var _sit := 0.0
 var twist := 0.0  # rotation du bassin et du buste par rapport à la paroi (rad, ±1,2 : de profil)
 
 # rendu
@@ -510,6 +522,7 @@ func _standing() -> bool:
 
 func _process(delta: float) -> void:
 	_t += delta
+	_dt = delta
 	wall.track(B.x, B.y)
 	if wall.version != _wall_v:  # la fenêtre a bougé : retrouver les prises tenues
 		_wall_v = wall.version
@@ -521,6 +534,7 @@ func _process(delta: float) -> void:
 					hold_id[i] = wall.add_contact([anchor[i], wall.normal(anchor[i].x, anchor[i].y), \
 							g[2] if not g.is_empty() else Wall.MOYENNE, 0.0])
 	if falling:
+		_vis_ok = false
 		_ragdoll(delta)
 		return
 	if won:
@@ -1110,8 +1124,64 @@ func _pose() -> Array:
 
 
 func _draw_pose() -> void:
-	var p := _pose()
+	var p := _present(_pose())
 	_render(p[0], p[1], p[2], p[6], p[3], p[4], p[5])
+
+
+## Couche de présentation : le corps affiché traîne un peu derrière le vrai (poids), s'assoit dans ses appuis au
+## repos, les membres qui bougent se décollent de la roche et reviennent s'y poser en arc ; la tête suit le geste.
+func _present(p: Array) -> Array:
+	var n: Vector3 = p[7]
+	var ends: Array = p[5]
+	if not _vis_ok:
+		_vis_ok = true
+		_vis_b = B
+		_vis_off = Vector3.ZERO
+		_vis_look = B + U
+		for i in 4:
+			_vis_end[i] = ends[i]
+	_vis_off = (_vis_off - (B - _vis_b)) * exp(-_dt * BODY_LAG)
+	_vis_b = B
+	_vis_off = _vis_off.limit_length(0.12)
+	var still := attached.count(true) == 4 and controlled.count(true) == 0 and not body_active and _jete <= 0.0
+	_rest_t = _rest_t + _dt if still else 0.0
+	_sit = lerpf(_sit, smoothstep(0.5, 1.8, _rest_t), 1.0 - exp(-_dt * 3.0))
+	var off := _vis_off + (-U * 0.06 + n * 0.035) * _sit
+	for k in [0, 1, 2]:
+		p[k] = p[k] + off
+	for k in [3, 4]:
+		var a: Array = p[k].duplicate()
+		for i in 4:
+			a[i] += off
+		p[k] = a
+	var e2 := ends.duplicate()
+	var moving := -1
+	for i in 4:
+		var target: Vector3 = ends[i] + (Vector3.ZERO if attached[i] else n * LIFT)
+		_vis_end[i] = _vis_end[i].lerp(target, 1.0 - exp(-_dt * LIMB_RATE))
+		e2[i] = _vis_end[i]
+		if controlled[i] and not shaking[i]:
+			moving = i
+	p[5] = e2
+	# regard : le membre qu'on bouge, sinon la paroi au-dessus
+	var up := B + U * 1.3 - n * 0.2
+	var want: Vector3 = up if moving < 0 else (_vis_end[moving] if moving < LF else _vis_end[moving].lerp(up, 0.5))
+	_vis_look = _vis_look.lerp(want, 1.0 - exp(-_dt * 6.0))
+	look.look_at_p = _vis_look
+	# mains : ouvertes pendant le geste, fermées selon la prise une fois posées
+	for i in 2:
+		var kind := 0
+		if attached[i] and _vis_end[i].distance_to(ends[i]) < 0.03:
+			kind = 2
+			if hold_id[i] == VIRE:
+				kind = 3
+			elif hold_id[i] == JAM:
+				kind = 1
+			elif hold_id[i] >= 0 and hold_id[i] < wall.hold_q.size():
+				var q := wall.hold_q[hold_id[i]]
+				kind = 1 if q == Wall.BAC else (3 if q == Wall.LISSE else 2)
+		look.grip[i] = kind
+	return p
 
 
 func _render(chest: Vector3, pelvis: Vector3, head: Vector3, r: Vector3, roots: Array, mids: Array, ends: Array) -> void:
@@ -1121,6 +1191,8 @@ func _render(chest: Vector3, pelvis: Vector3, head: Vector3, r: Vector3, roots: 
 	var toes := [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 	for i in [LF, RF]:
 		toes[i] = ends[i] - n * ANKLE.x - u * (ANKLE.y + (TIPTOE if tiptoe and attached[i] else 0.0))
+		if attached[i] and hold_id[i] == ADH:  # adhérence : talon bas, semelle à plat sur la dalle
+			toes[i] = ends[i] - n * 0.1 - u * 0.11
 	var cols := []
 	var tired := 0.0
 	for i in 4:
