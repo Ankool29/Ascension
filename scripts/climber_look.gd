@@ -19,9 +19,11 @@ const OUT := 0.01  # épaisseur du contour
 const MODEL := preload("res://models/climber.glb")
 const BODY := preload("res://shaders/body.gdshader")
 # points du modèle (repère de repos, m) : centre de la paume gauche, centre de la tête, œil gauche
-const PALM := Vector3(0.4683, 0.2277, 0.2224)
-const HEADC := Vector3(0.0, 0.8074, 0.0128)
-const EYE := Vector3(0.0323, 0.7648, 0.1308)
+const PALM := Vector3(0.5546, 0.2323, 0.2738)  # models/climber_points.json
+const HEADC := Vector3(0.0, 0.91, 0.0481)
+const EYE := Vector3(0.0318, 0.8704, 0.1369)
+const HAIR := Color(0.24, 0.15, 0.09)
+const STRAP := Color(0.2, 0.18, 0.17)
 const SIDES := ["L", "R"]
 
 var body_mat: ShaderMaterial
@@ -35,6 +37,13 @@ var _coil: MeshInstance3D
 var _belt: MeshInstance3D
 var _bag: MeshInstance3D
 var _gear: Array[MeshInstance3D] = []
+var _brows: Array[MeshInstance3D] = []
+var _mouth: MeshInstance3D
+var _hair: Array[MeshInstance3D] = []
+var _straps: Array[MeshInstance3D] = []
+var _swing := Vector3.ZERO   # balancement du sac à magnésie (décalage du fond)
+var _swing_v := Vector3.ZERO
+var _prev_pelvis := Vector3.INF
 var look_at_p := Vector3.INF  # point regardé (Vector3.INF : droit vers la paroi)
 var grip := [0, 0]            # par main : 0 ouverte, 1 crochet (bac), 2 doigts arqués, 3 paume à plat
 var _fing := [Vector2(0.25, 0.2), Vector2(0.25, 0.2)]
@@ -63,8 +72,17 @@ func _ready() -> void:
 	cap.is_hemisphere = true
 	cap.height = 0.13
 	_helmet = _part(cap, Toon.mat(HELMET, OUT))
+	var ink := Toon.mat(Color(0.08, 0.07, 0.07))
+	var box := BoxMesh.new()
 	for k in 2:
-		_eyes.append(_part(ball, Toon.mat(Color(0.08, 0.07, 0.07))))
+		_eyes.append(_part(ball, ink))
+		_brows.append(_part(box, Toon.mat(HAIR)))
+	_mouth = _part(box, ink)
+	var tuft := _sphere(1.0, 8, 4)  # mèches qui dépassent du casque (nuque, tempes)
+	for k in 3:
+		_hair.append(_part(tuft, Toon.mat(HAIR, 0.003)))
+	for k in 2:  # bretelles du sac
+		_straps.append(_part(box, Toon.mat(STRAP, 0.003)))
 	var sack := CapsuleMesh.new()  # sac arrondi
 	sack.radius = 0.42
 	sack.height = 1.0
@@ -172,7 +190,19 @@ func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Ve
 	for k in 2:
 		var e := EYE * Vector3(1.0 if k == 0 else -1.0, 1.0, 1.0)
 		var eb := Basis(lr * rc * 0.011, lr * u * (0.012 * squint), face * 0.008)
-		_eyes[k].transform = Transform3D(eb, hp + qhd * (e - _at("head")) - face * 0.004)
+		_eyes[k].transform = Transform3D(eb, hp + qhd * (e - _at("head")) + face * 0.011)
+		# sourcil : trait sombre au-dessus de l'œil, qui se fronce avec la fatigue
+		var sx := 1.0 if k == 0 else -1.0
+		var bb := Basis(lr * u, sx * (0.12 + 0.25 * (1.0 - squint))) * Basis(lr * rc * 0.022, lr * u * 0.005, face * 0.006)
+		_brows[k].transform = Transform3D(bb, hp + qhd * (e + Vector3(0.0, 0.013, 0.02) - _at("head")))
+	var mo := EYE * Vector3(0.0, 1.0, 1.0) + Vector3(0.0, -0.056, 0.032)
+	_mouth.transform = Transform3D(Basis(lr * rc * 0.024, lr * u * (0.003 + 0.006 * (1.0 - squint)), face * 0.004),
+			hp + qhd * (mo - _at("head")))
+	var tufts := [Vector3(0.0, -0.035, -0.08), Vector3(0.07, -0.035, -0.02), Vector3(-0.07, -0.035, -0.02)]
+	var tsz := [Vector3(0.08, 0.065, 0.05), Vector3(0.018, 0.035, 0.03), Vector3(0.018, 0.035, 0.03)]
+	for k in 3:
+		var hb := qhd * Basis.from_scale(tsz[k])
+		_hair[k].transform = Transform3D(hb, hp + qhd * (HEADC + tufts[k] - _at("head")))
 	for i in 4:
 		var s: String = SIDES[i % 2]
 		var root: Vector3 = roots[i]
@@ -218,7 +248,24 @@ func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Ve
 		body_mat.set_shader_parameter("limb%d" % i, cols[i])
 	# équipement
 	_belt.transform = Transform3D(Basis(rh * 0.34, u * 0.045, nh * 0.22), pelvis + u * 0.12)
-	_bag.transform = Transform3D(Basis(rh, u, nh), pelvis + u * 0.06 + nh * 0.13)
+	# sac à magnésie : pendule amorti accroché au baudrier, il traîne derrière les mouvements du bassin
+	if _prev_pelvis == Vector3.INF:
+		_prev_pelvis = pelvis
+	var acc := (pelvis - _prev_pelvis)
+	_prev_pelvis = pelvis
+	_swing_v = (_swing_v - acc * 3.0 - _swing * 0.08) * 0.9
+	_swing = (_swing + _swing_v).limit_length(0.05)
+	var hang := pelvis + u * 0.1 + nh * 0.13
+	var down := (-u * 0.06 + _swing).normalized()
+	_bag.transform = Transform3D(_frame(-down, rh), hang + down * 0.04)
+	for k in 2:  # bretelles : du haut du sac vers l'épaule
+		var sd := -1.0 if k == 0 else 1.0
+		var a := chest + u * 0.03 + nc * 0.15 + rc * (sd * 0.07)
+		var b: Vector3 = roots[k] + u * 0.045 + nc * 0.01
+		var dd := b - a
+		var y := dd.normalized()
+		var x := y.cross(nc).normalized()
+		_straps[k].transform = Transform3D(Basis(x * 0.03, dd, y.cross(x).normalized() * 0.012), (a + b) * 0.5)
 	_pack.transform = Transform3D(Basis(rc * 0.26, u * 0.32, nc * 0.13), chest - u * 0.11 + nc * 0.16)
 	_coil.transform = Transform3D(Basis(rc, nc, -u), chest + u * 0.09 + nc * 0.19)
 	# pitons et dégaines au baudrier : autant qu'il en reste

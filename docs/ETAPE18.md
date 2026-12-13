@@ -55,3 +55,7 @@ Son (souffle, chaussons, mousquetons), vibrations, survie, météo : étapes sui
 - 18b : souffle selon la fatigue, corps et coudes/genoux qui tremblent à bout, bras secoué qui se secoue, mise en
   paroi (corps en retrait, mains posées à tour de rôle), rétablissement au sommet (corps qui passe la corniche, pieds
   qui remontent, paumes à plat), pendu à la corde : mains sur la corde. Pas fait : raidissement avant la chute.
+- 18c : silhouette d'homme jeune, musclé et sec (cibles MakeHuman dans `make_climber.py`, 3e argument : dossier des
+  cibles ; buste gardé à la même taille), mains +12 % ; visage : yeux, sourcils qui se froncent avec la fatigue,
+  mèches sous le casque ; plis du tissu et coutures à l'encre, semelle de gomme ; bretelles du sac, sac à magnésie
+  qui balance. Bouche peu visible (le contour du modèle dessine déjà les lèvres).

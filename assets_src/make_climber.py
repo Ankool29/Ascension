@@ -1,6 +1,8 @@
 """Fabrique models/climber.glb à partir du corps de base de MakeHuman (CC0).
 
-Usage : python3 assets_src/make_climber.py <dossier makehuman/data> models/climber.glb
+Usage : python3 assets_src/make_climber.py <dossier makehuman/data> models/climber.glb [dossier des cibles]
+Cibles (makehuman/data/targets, à plat dans un dossier) : silhouette de grimpeur (homme jeune, musclé, sec,
+mains un peu plus grandes pour lire les doigts). Sans dossier : corps de base neutre.
 Squelette réduit à 23 os, sans hiérarchie (tous enfants d'une racine identité) : le jeu pose
 chaque os directement dans le repère du squelette. Repère de repos de chaque os : axe Y le long
 de l'os, axe X donné par une référence (mêmes recettes que ClimberLook).
@@ -33,7 +35,26 @@ def hinge(a, b, fb):
 	return unit(np.cross(unit(a), unit(b)) + 0.15 * fb)
 
 
-def main(data, out):
+# cible MakeHuman -> poids (homme jeune, muscle 0,75, poids 0,35, origines mêlées, mains +12 %)
+TARGETS = {
+	"universal-male-young-averagemuscle-minweight": 0.15, "universal-male-young-averagemuscle-averageweight": 0.35,
+	"universal-male-young-maxmuscle-minweight": 0.15, "universal-male-young-maxmuscle-averageweight": 0.35,
+	"caucasian-male-young": 1 / 3, "african-male-young": 1 / 3, "asian-male-young": 1 / 3,
+	"l-hand-scale-incr": 0.12, "r-hand-scale-incr": 0.12,
+}
+
+
+def apply_targets(V, tdir):
+	for name, w in TARGETS.items():
+		for line in open(f"{tdir}/{name}.target"):
+			if line[0] in "#\n":
+				continue
+			t = line.split()
+			if len(t) == 4:
+				V[int(t[0])] += w * np.array([float(t[1]), float(t[2]), float(t[3])])
+
+
+def main(data, out, tdir=None):
 	verts, faces, group = [], [], ""
 	for line in open(f"{data}/3dobjs/base.obj"):
 		if line.startswith("v "):
@@ -44,6 +65,15 @@ def main(data, out):
 			faces.append([int(t.split("/")[0]) - 1 for t in line.split()[1:]])
 	V = np.array(verts)
 	skel = json.load(open(f"{data}/rigs/default.mhskel"))
+
+	def torso(V):  # hanches -> épaules (unités MakeHuman)
+		jt = lambda b: V[skel["joints"][skel["bones"][b]["head"]]].mean(0)
+		return np.linalg.norm((jt("upperarm01.L") + jt("upperarm01.R")) / 2 - (jt("upperleg01.L") + jt("upperleg01.R")) / 2)
+	if tdir:  # même buste que le corps de base (le jeu en dépend) : on garde l'échelle du buste
+		global SCALE
+		d0 = torso(V)
+		apply_targets(V, tdir)
+		SCALE *= d0 / torso(V)
 	J = {k: V[v].mean(0) for k, v in skel["joints"].items()}
 	head = lambda b: J[skel["bones"][b]["head"]]
 
@@ -235,4 +265,4 @@ def main(data, out):
 
 
 if __name__ == "__main__":
-	main(sys.argv[1], sys.argv[2])
+	main(*sys.argv[1:4])
