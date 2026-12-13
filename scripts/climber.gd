@@ -109,6 +109,11 @@ var _vis_b := Vector3.ZERO
 var _vis_look := Vector3.ZERO
 var _rest_t := 0.0
 var _sit := 0.0
+var _entry := 0.0        # mise en paroi : 1 au départ, descend à 0
+var _delay: Array[float] = [0.0, 0.0, 0.0, 0.0]  # chaque membre part à son tour
+var _breath := 0.0
+var _won_t := 0.0
+const ENTRY_DELAY := [0.0, 0.3, 0.6, 0.8]
 var twist := 0.0  # rotation du bassin et du buste par rapport à la paroi (rad, ±1,2 : de profil)
 
 # rendu
@@ -382,6 +387,9 @@ func reset(x := 0.0) -> void:
 	_wall_v = wall.version
 	falling = false
 	won = false
+	_vis_ok = false
+	_entry = 1.0
+	_won_t = 0.0
 	_t = 0.0
 	hanging = false
 	clipped = false
@@ -538,6 +546,7 @@ func _process(delta: float) -> void:
 		_ragdoll(delta)
 		return
 	if won:
+		_won_t += delta
 		_draw_pose()
 		return
 	if _jete > 0.0:
@@ -1132,6 +1141,7 @@ func _draw_pose() -> void:
 ## repos, les membres qui bougent se décollent de la roche et reviennent s'y poser en arc ; la tête suit le geste.
 func _present(p: Array) -> Array:
 	var n: Vector3 = p[7]
+	var r: Vector3 = p[6]
 	var ends: Array = p[5]
 	if not _vis_ok:
 		_vis_ok = true
@@ -1140,6 +1150,12 @@ func _present(p: Array) -> Array:
 		_vis_look = B + U
 		for i in 4:
 			_vis_end[i] = ends[i]
+			_delay[i] = 0.0
+			if _entry > 0.0:  # mise en paroi : mains le long du corps, puis posées une à une, puis les pieds
+				_delay[i] = ENTRY_DELAY[i]
+				if i < LF:
+					_vis_end[i] = B - U * 0.55 + r * (SIDE[i] * 0.25) + n * 0.12
+	_entry = maxf(_entry - _dt / 1.1, 0.0)
 	_vis_off = (_vis_off - (B - _vis_b)) * exp(-_dt * BODY_LAG)
 	_vis_b = B
 	_vis_off = _vis_off.limit_length(0.12)
@@ -1147,17 +1163,44 @@ func _present(p: Array) -> Array:
 	_rest_t = _rest_t + _dt if still else 0.0
 	_sit = lerpf(_sit, smoothstep(0.5, 1.8, _rest_t), 1.0 - exp(-_dt * 3.0))
 	var off := _vis_off + (-U * 0.06 + n * 0.035) * _sit
+	off += (-U * 0.12 + n * 0.3) * smoothstep(0.0, 1.0, _entry)  # il arrive de la marche, en retrait
+	# fatigue : souffle plus rapide et plus ample, le corps tremble quand un membre porteur est à bout
+	var tired := 0.0
+	for i in 4:
+		tired = maxf(tired, fatigue[i])
+	_breath += _dt * lerpf(1.7, 5.5, tired)
+	var br := sin(_breath) * lerpf(0.004, 0.013, tired)
+	var shake := clampf((tired - 0.45) / 0.55, 0.0, 1.0)
+	var jit := Vector3(sin(_t * 41.0), sin(_t * 37.0 + 1.0), 0.0) * 0.006 * shake
+	# sommet : il se rétablit sur la corniche (le corps monte puis passe par-dessus le bord)
+	var top := Vector3.ZERO
+	if won:
+		top = U * 0.95 * smoothstep(0.0, 1.4, _won_t) - n * 0.7 * smoothstep(0.9, 2.3, _won_t)
 	for k in [0, 1, 2]:
-		p[k] = p[k] + off
+		p[k] = p[k] + off + jit + top
+	p[0] = p[0] + n * br + U * (br * 0.4)  # la cage se soulève
+	p[2] = p[2] + n * br * 0.6
 	for k in [3, 4]:
 		var a: Array = p[k].duplicate()
 		for i in 4:
-			a[i] += off
+			a[i] += off + top
+			if k == 4 and attached[i] and fatigue[i] > 0.45:  # coude ou genou qui tremble
+				a[i] += Vector3(sin(_t * 33.0 + i), sin(_t * 29.0 + 2.0 * i), 0.0) * 0.015 * (fatigue[i] - 0.45) / 0.55
 		p[k] = a
 	var e2 := ends.duplicate()
 	var moving := -1
 	for i in 4:
 		var target: Vector3 = ends[i] + (Vector3.ZERO if attached[i] else n * LIFT)
+		if shaking[i]:  # secouer : le bras pend et se secoue
+			target += r * (sin(_t * 19.0) * 0.06) + U * (absf(sin(_t * 19.0)) * 0.025)
+		if hanging and i < LF and not attached[i]:  # pendu : les mains tiennent la corde au-dessus du baudrier
+			var up := (_hang_p - harness()).normalized() if clipped or _hang_p != Vector3.ZERO else U
+			target = harness() + up * (0.35 if i == LH else 0.5) + r * (SIDE[i] * 0.03)
+		if won and i >= LF:  # les pieds remontent jusqu'au bord
+			target = target.lerp(ends[i] + U * 0.8 - n * 0.3, smoothstep(0.6, 2.0, _won_t))
+		if _delay[i] > 0.0:
+			_delay[i] -= _dt
+			target = _vis_end[i]
 		_vis_end[i] = _vis_end[i].lerp(target, 1.0 - exp(-_dt * LIMB_RATE))
 		e2[i] = _vis_end[i]
 		if controlled[i] and not shaking[i]:
@@ -1171,7 +1214,9 @@ func _present(p: Array) -> Array:
 	# mains : ouvertes pendant le geste, fermées selon la prise une fois posées
 	for i in 2:
 		var kind := 0
-		if attached[i] and _vis_end[i].distance_to(ends[i]) < 0.03:
+		if hanging and not attached[i]:
+			kind = 1
+		elif attached[i] and _vis_end[i].distance_to(ends[i]) < 0.03:
 			kind = 2
 			if hold_id[i] == VIRE:
 				kind = 3
@@ -1180,6 +1225,8 @@ func _present(p: Array) -> Array:
 			elif hold_id[i] >= 0 and hold_id[i] < wall.hold_q.size():
 				var q := wall.hold_q[hold_id[i]]
 				kind = 1 if q == Wall.BAC else (3 if q == Wall.LISSE else 2)
+		if won:
+			kind = 3  # paumes à plat sur la corniche
 		look.grip[i] = kind
 	return p
 

@@ -197,7 +197,7 @@ func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Ve
 			var fh := _frame(fd, pn.cross(fd) * (1.0 if i == 0 else -1.0))
 			var qh := _pose("hand." + s, w, fh)
 			var sg := signf(fh.z.dot(pn))
-			var g: Vector2 = GRIP_ANG[grip[i] if closed[i] else 0]
+			var g: Vector2 = GRIP_ANG[grip[i]]
 			_fing[i] = (_fing[i] as Vector2).lerp(g, 0.3)  # les doigts se ferment en quelques images
 			var a1: float = _fing[i].x * sg
 			var a2: float = _fing[i].y * sg

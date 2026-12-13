@@ -52,3 +52,6 @@ Son (souffle, chaussons, mousquetons), vibrations, survie, météo : étapes sui
 - 18a : couche de présentation `Climber._present` (corps en retard, assis au repos, membres décollés qui reviennent
   en arc, regard) ; `ClimberLook` : tête et cou tournés vers `look_at_p`, doigts selon `grip` (crochet, arqués, à
   plat) fermés progressivement ; pied à plat en adhérence. Robot : monte comme avant.
+- 18b : souffle selon la fatigue, corps et coudes/genoux qui tremblent à bout, bras secoué qui se secoue, mise en
+  paroi (corps en retrait, mains posées à tour de rôle), rétablissement au sommet (corps qui passe la corniche, pieds
+  qui remontent, paumes à plat), pendu à la corde : mains sur la corde. Pas fait : raidissement avant la chute.
