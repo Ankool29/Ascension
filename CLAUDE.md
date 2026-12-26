@@ -28,7 +28,7 @@ Godot 4.5, GDScript, cible mobile (Galaxy S25 Ultra, portrait). Le joueur parle 
 - `docs/CONCEPTION.md` : décisions de conception. `docs/ETAPEx.md` : cahiers d'étape. Lis seulement le cahier de l'étape en cours.
 
 ## Test
-Le joueur teste sur téléphone : `jeu Ascension` dans Termux (récupère et copie le projet), puis ▶ dans l'éditeur Godot Android.
+Le joueur teste sur téléphone : `maj-ascension` dans Termux (alias : pull dans `~/Ascension`, copie vers `/storage/emulated/0/Ascension`, le projet qu'il ouvre ; pas `jeu Ascension`, qui copie dans un autre dossier, `Godot/Ascension`), puis ▶ dans l'éditeur Godot Android.
 Ici : Godot 4.5 dans `/tmp/godot/` (à retélécharger si absent). Toujours `timeout` (< 600 s) et `< /dev/null`.
 - Après un nouveau `class_name`, un modèle ou un shader : `--headless --import` d'abord (sinon classe inconnue ou modèle périmé) ; une erreur de syntaxe bloque Godot jusqu'au timeout, la chercher dans la sortie de l'import (`grep "SCRIPT ERROR"`).
 - Avant de publier : `--headless --path . -s res://tests/verif.gd` (attendu : « OK »).
