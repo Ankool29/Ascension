@@ -59,7 +59,6 @@ func _process(delta: float) -> void:
 	var z := wall.smooth_depth(cx, cy)
 	cam.v_offset = 0.0
 	cam.look_at_from_position(Vector3(cx, cy, z + dist), Vector3(cx, cy, z))
-	wall.track(cx, cy)
 	_live_t -= delta
 	if _live and _live_t <= 0.0:
 		_live = false

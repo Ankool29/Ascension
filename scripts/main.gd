@@ -25,11 +25,11 @@ var _study_off := 0.0   # hauteur regardée au-dessus du grimpeur (m)
 var _study_yaw := 0.0  # rotation autour de la paroi pendant l'étude (rad)
 var _study_k := 0.0     # 0 : caméra normale, 1 : caméra d'étude
 var _seen := {}         # prise friable -> secondes passées sous le regard
-var _chunks: Array = []
+var _chunks: Array = []  # [MeshInstance3D, vitesse, durée restante]
 var editor: Editor
 var editing := false
 var _btn_restart: Button
-var _btn_edit: Button  # [MeshInstance3D, vitesse, durée restante]
+var _btn_edit: Button
 
 
 func _ready() -> void:
@@ -63,8 +63,6 @@ func _ready() -> void:
 func _restart() -> void:
 	wall.restore()
 	climber.reset()
-	_reset_in = -1.0
-	_time = 0.0
 	_walk_at(Vector3(0.0, 0.0, 7.0), 0.0)
 	_focus = walker.B
 
@@ -72,6 +70,8 @@ func _restart() -> void:
 ## Passage en marche : le grimpeur quitte la paroi (corde, repères et anneaux rangés).
 func _walk_at(p: Vector3, a: float) -> void:
 	walking = true
+	_top_in = -1.0
+	_reset_in = -1.0
 	climber.set_process(false)
 	for c in climber.get_children():
 		c.visible = c == climber.look
@@ -86,6 +86,7 @@ func _walk_at(p: Vector3, a: float) -> void:
 
 func _start_climb() -> void:
 	walking = false
+	_time = 0.0
 	walker.set_process(false)
 	walker.move = Vector2.ZERO
 	climber.reset(walker.pos.x)
@@ -125,6 +126,8 @@ func _scenery() -> void:
 	sun.light_energy = 1.3
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 35.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS  # la falaise est redessinée par tranche
+	sun.directional_shadow_split_1 = 0.22  # première tranche : le grimpeur (jusqu'à 8 m)
 	add_child(sun)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
@@ -349,8 +352,6 @@ func _process(delta: float) -> void:
 	if walking:
 		walker.cam_yaw = yaw
 		sticks.climb_ok = walker.can_climb()
-		if walker.pos.z < wall.base_depth(walker.pos.x, 0.5) + 12.0:
-			wall.track(walker.pos.x)  # au pied de la falaise : la fenêtre sculptée se prépare
 		mountain.follow(walker.pos)
 		_alt.text = "Altitude %d m" % roundi(mountain.altitude(walker.pos.y))
 	else:

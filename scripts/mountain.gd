@@ -21,6 +21,7 @@ var wall: Wall
 var noise := FastNoiseLite.new()
 var _zf := {}  # pied de falaise (le plus en retrait) par x arrondi au demi-mètre
 var _far_mat: ShaderMaterial
+var _tile_mat := Toon.terrain()
 var _tiles := {}  # Vector2i -> MeshInstance3D
 var _center := Vector2i(999999, 0)
 
@@ -43,7 +44,7 @@ func zf(x: float) -> float:
 		return _zf[k]
 	var m := INF
 	for j in 11:
-		m = minf(m, wall.flank_depth(k * 0.5, j * 3.0))
+		m = minf(m, wall.base_depth(k * 0.5, j * 3.0))
 	_zf[k] = m
 	return m
 
@@ -170,15 +171,17 @@ func _build_far() -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = _grid(MAP.position.x, MAP.position.y, FAR_STEP, nx, nz, 0.0)
 	mi.material_override = _far_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF  # les ombres s'arrêtent à 35 m : tuiles fines
 	add_child(mi)
 
 
 ## Tuiles fines (3 × 3) autour du point suivi ; le maillage lointain est percé à leur place.
+## Une tuile par image (pas d'à-coup en marchant), sauf si celle du joueur manque (départ, téléportation).
 func follow(p: Vector3) -> void:
 	var c := Vector2i(floori(p.x / TILE), floori(p.z / TILE))
 	if c == _center:
 		return
-	_center = c
+	var all := not _tiles.has(c)
 	var keep := {}
 	for dj in range(-1, 2):
 		for di in range(-1, 2):
@@ -187,9 +190,12 @@ func follow(p: Vector3) -> void:
 			if not _tiles.has(t):
 				var mi := MeshInstance3D.new()
 				mi.mesh = _grid(t.x * TILE, t.y * TILE, TILE / TILE_N, TILE_N, TILE_N, 4.0)
-				mi.material_override = Toon.terrain()
+				mi.material_override = _tile_mat
 				add_child(mi)
 				_tiles[t] = mi
+				if not all:
+					return  # la suite aux images suivantes
+	_center = c
 	for t: Vector2i in _tiles.keys():
 		if not keep.has(t):
 			_tiles[t].queue_free()
@@ -202,7 +208,6 @@ func follow(p: Vector3) -> void:
 func _build_pines() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 11
-	var xf := PackedFloat32Array()
 	var tf: Array[Transform3D] = []
 	for k in 6000:
 		var x := rng.randf_range(-1000.0, 1000.0)

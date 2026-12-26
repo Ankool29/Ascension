@@ -58,10 +58,6 @@ func radius(i := 0) -> float:
 	return minf(s.x * 0.15, s.y * 0.066) * k
 
 
-func top_of_sticks() -> float:
-	return center(0).y - radius() * 1.2
-
-
 func _pick(pos: Vector2) -> int:
 	var best := -1
 	var bd := 1.4

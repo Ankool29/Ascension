@@ -57,7 +57,6 @@ var wall: Wall
 var attached: Array[bool] = [false, false, false, false]
 var anchor: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 var hold_id: Array[int] = [NONE, NONE, NONE, NONE]
-var _wall_v := -1
 var end_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 var fatigue: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var load: Array[float] = [0.0, 0.0, 0.0, 0.0]
@@ -103,6 +102,7 @@ const LIMB_RATE := 15.0   # vitesse de rattrapage des membres affichés (1/s)
 const BODY_LAG := 6.0     # vitesse de rattrapage du corps affiché (1/s)
 var _dt := 0.016
 var _vis_ok := false
+var _flat: Array[bool] = [false, false, false, false]  # pied à plat en adhérence sur la dalle
 var _vis_end: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 var _vis_off := Vector3.ZERO
 var _vis_b := Vector3.ZERO
@@ -381,10 +381,8 @@ func stick_end(i: int) -> void:
 	stick[i] = Vector2.ZERO
 
 
-## Départ au pied de la paroi, à l'abscisse x (la fenêtre sculptée s'y place d'abord).
+## Départ au pied de la paroi, à l'abscisse x.
 func reset(x := 0.0) -> void:
-	wall.recenter_now(x)
-	_wall_v = wall.version
 	falling = false
 	won = false
 	_vis_ok = false
@@ -412,6 +410,7 @@ func reset(x := 0.0) -> void:
 		_unjam[i] = 0.0
 	hold_id[LH] = NONE
 	hold_id[RH] = NONE
+	_flat.fill(false)
 	attached[LH] = false
 	attached[RH] = false
 	_attach(LH, wall.nearest_hold(x - 0.3, 1.8))
@@ -460,12 +459,14 @@ func _try_grab(i: int) -> void:
 		sp = _special(i, root, n, end_pos[i])
 	if not sp.is_empty() and (sp[0] == VIRE or sp[0] == JAM):
 		h = -1
+	_flat[i] = h < 0 and not sp.is_empty() and sp[0] == ADH
 	if h < 0 and (sp.is_empty() or sp[0] == ADH):  # pas de prise : un appui de roche
 		var g := _contact(i, root, n, _stick_target(i, root, n))
 		if g.is_empty():
 			g = _contact(i, root, n, end_pos[i])
 		if not g.is_empty():
 			h = wall.add_contact(g)
+			_flat[i] = _flat[i] and g[3] <= 0.015  # un rebord sous la pointe : le pied se pose dessus
 			sp = []
 	if h >= 0:
 		_attach(i, h)
@@ -531,16 +532,6 @@ func _standing() -> bool:
 func _process(delta: float) -> void:
 	_t += delta
 	_dt = delta
-	wall.track(B.x, B.y)
-	if wall.version != _wall_v:  # la fenêtre a bougé : retrouver les prises tenues
-		_wall_v = wall.version
-		for i in 4:
-			if attached[i] and hold_id[i] >= 0:
-				hold_id[i] = wall.find_at(anchor[i])
-				if hold_id[i] < 0:  # appui de roche : on le recrée à la même place
-					var g := wall.grip_at(anchor[i], 0.0, i >= LF)
-					hold_id[i] = wall.add_contact([anchor[i], wall.normal(anchor[i].x, anchor[i].y), \
-							g[2] if not g.is_empty() else Wall.MOYENNE, 0.0])
 	if falling:
 		_vis_ok = false
 		_ragdoll(delta)
@@ -960,6 +951,7 @@ static func _ik(a: Vector3, t: Vector3, l1: float, l2: float, pole: Vector3) -> 
 
 func _start_fall() -> void:
 	falling = true
+	look.relax()
 	_jete = 0.0
 	body_active = false
 	_fall_t = 0.0
@@ -1086,14 +1078,6 @@ func _build_body() -> void:
 		spot.visible = false
 		add_child(spot)
 		_spots.append(spot)
-
-
-func _part(mesh: Mesh, m: Material) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.material_override = m
-	add_child(mi)
-	return mi
 
 
 ## [poitrine, bassin, tête, racines, coudes/genoux, mains/pieds, droite, normale]
@@ -1238,7 +1222,7 @@ func _render(chest: Vector3, pelvis: Vector3, head: Vector3, r: Vector3, roots: 
 	var toes := [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 	for i in [LF, RF]:
 		toes[i] = ends[i] - n * ANKLE.x - u * (ANKLE.y + (TIPTOE if tiptoe and attached[i] else 0.0))
-		if attached[i] and hold_id[i] == ADH:  # adhérence : talon bas, semelle à plat sur la dalle
+		if attached[i] and _flat[i]:  # adhérence : talon bas, semelle à plat sur la dalle
 			toes[i] = ends[i] - n * 0.1 - u * 0.11
 	var cols := []
 	var tired := 0.0

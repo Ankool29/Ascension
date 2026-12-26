@@ -45,3 +45,11 @@
 - Corrigé : grandes plaques vert-bleu à motif d'alvéoles sur la falaise : la marche du relief cachée derrière la
   paroi passait devant la roche là où les blocs reculent. Marche repoussée à 5 m derrière, facettes limitées à 30 cm
   de creux, herbe seulement sur les vrais replats et par touffes.
+- Corrigé (audit du 26/12) : à-coup à chaque prise touchée ou cassée (cartes de toute la falaise renvoyées) : traces
+  en tuiles ; à-coup de marche au passage d'une tuile de terrain : une tuile par image.
+- Corrigé : l'appui laissé par un pied devenait une prise pour les mains ; une écaille cassée se reprenait au même
+  endroit ; pied à plat sur la dalle presque jamais montré ; tête tournée vers la paroi en marche ; « Recommencer »
+  juste après le sommet renvoyait en haut ; prises décollées de la roche après avoir annulé un bloc de l'éditeur ;
+  marche arrêtée d'après la roche lisse et non la vraie roche.
+- À voir : certaines prises signalées sont de légers bombements qu'on ne lit pas à l'œil sur la roche.
+- À voir : une écaille qui cède ne change pas la roche affichée (seule sa trace disparaît).

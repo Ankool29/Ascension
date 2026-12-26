@@ -45,9 +45,9 @@ var _swing := Vector3.ZERO   # balancement du sac à magnésie (décalage du fon
 var _swing_v := Vector3.ZERO
 var _prev_pelvis := Vector3.INF
 var look_at_p := Vector3.INF  # point regardé (Vector3.INF : droit vers la paroi)
-var grip := [0, 0]            # par main : 0 ouverte, 1 crochet (bac), 2 doigts arqués, 3 paume à plat
+var grip := [0, 0]            # par main : 0 ouverte, 1 crochet (bac), 2 doigts arqués, 3 paume à plat, 4 relâchée
 var _fing := [Vector2(0.25, 0.2), Vector2(0.25, 0.2)]
-const GRIP_ANG := [Vector2(0.25, 0.2), Vector2(1.4, 1.3), Vector2(1.0, 0.75), Vector2(0.08, 0.05)]
+const GRIP_ANG := [Vector2(0.25, 0.2), Vector2(1.4, 1.3), Vector2(1.0, 0.75), Vector2(0.08, 0.05), Vector2(0.55, 0.6)]
 
 
 func _ready() -> void:
@@ -111,6 +111,12 @@ func _ready() -> void:
 		_gear.append(_part(pin, pin_mat))
 
 
+## Hors de la paroi (marche, chute) : regard droit devant, mains relâchées.
+func relax() -> void:
+	look_at_p = Vector3.INF
+	grip = [4, 4]
+
+
 static func _sphere(r: float, seg: int, rings: int) -> SphereMesh:
 	var s := SphereMesh.new()
 	s.radius = r
@@ -157,6 +163,7 @@ func _pose(n: String, pos: Vector3, f: Basis, k := 1.0) -> Basis:
 ## toes : pointes des pieds ; closed : main fermée sur une prise ; cols : couleur (fatigue) de chaque membre.
 func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Vector3, roots: Array, mids: Array,
 		ends: Array, toes: Array, closed: Array, cols: Array, pitons: int, tired: float) -> void:
+	var fr := minf(get_process_delta_time() * 60.0, 4.0)  # images de 1/60 s écoulées (écran 60 ou 120 Hz)
 	var u := (chest - pelvis).normalized()
 	var nc := rc.cross(u).normalized()
 	rc = u.cross(nc).normalized()
@@ -171,7 +178,7 @@ func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Ve
 	var cp := p
 	var qc := _pose("chest", p, _frame(u, rc))
 	p += qc * (_at("neck") - _at("chest"))
-	# la tête tourne vers le point regardé (au plus ~60°), le cou prend la moitié du mouvement
+	# la tête tourne vers le point regardé (au plus ~45°), le cou prend la moitié du mouvement
 	var lr := Basis()
 	if look_at_p != Vector3.INF:
 		var d := (look_at_p - p).normalized()
@@ -228,7 +235,7 @@ func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Ve
 			var qh := _pose("hand." + s, w, fh)
 			var sg := signf(fh.z.dot(pn))
 			var g: Vector2 = GRIP_ANG[grip[i]]
-			_fing[i] = (_fing[i] as Vector2).lerp(g, 0.3)  # les doigts se ferment en quelques images
+			_fing[i] = (_fing[i] as Vector2).lerp(g, 1.0 - pow(0.7, fr))  # les doigts se ferment en quelques images
 			var a1: float = _fing[i].x * sg
 			var a2: float = _fing[i].y * sg
 			var kn: Vector3 = w + qh * (_at("fing1." + s) - _at("hand." + s))
@@ -253,8 +260,8 @@ func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Ve
 		_prev_pelvis = pelvis
 	var acc := (pelvis - _prev_pelvis)
 	_prev_pelvis = pelvis
-	_swing_v = (_swing_v - acc * 3.0 - _swing * 0.08) * 0.9
-	_swing = (_swing + _swing_v).limit_length(0.05)
+	_swing_v = ((_swing_v - acc * 3.0 - _swing * 0.08 * fr) * pow(0.9, fr)).limit_length(0.05)
+	_swing = (_swing + _swing_v * fr).limit_length(0.05)
 	var hang := pelvis + u * 0.1 + nh * 0.13
 	var down := (-u * 0.06 + _swing).normalized()
 	_bag.transform = Transform3D(_frame(-down, rh), hang + down * 0.04)

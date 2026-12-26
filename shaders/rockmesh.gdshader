@@ -8,10 +8,12 @@ render_mode specular_disabled;
 uniform float tint = 0.0;       // nuance du rocher (−1 à 1)
 uniform float lichen = 0.35;
 uniform float grass = 0.5;
-// traces laissées sur la roche (magnésie, écailles repérées) : carte grise (0,5 = rien) multipliée à la couleur
-uniform sampler2D marks_tex : filter_linear_mipmap, repeat_disable;
+// traces laissées sur la roche (magnésie, écailles repérées) : carte grise (0,5 = rien) multipliée à la couleur,
+// en tuiles de 256 texels (Wall._build_marks)
+uniform sampler2DArray marks_tex : filter_linear_mipmap, repeat_disable;
 uniform vec2 marks_origin = vec2(-30.0, -1.0);
-uniform vec2 marks_extent = vec2(0.0);
+uniform float marks_step = 0.025;
+uniform ivec2 marks_size = ivec2(0);
 
 varying vec3 wpos;
 varying vec3 wnrm;
@@ -54,11 +56,13 @@ void fragment() {
 	float dist = length(wpos - CAMERA_POSITION_WORLD);
 	float ink = smoothstep(0.35, 0.75, edge.r) * (1.0 - smoothstep(8.0, 30.0, dist));
 	c = mix(c, PAL_INK, ink * 0.9);
-	if (marks_extent.x > 0.0) {
-		vec2 muv = (wpos.xy - marks_origin) / marks_extent;
-		if (muv.x > 0.0 && muv.x < 1.0 && muv.y > 0.0 && muv.y < 1.0) {
-			c *= texture(marks_tex, muv).rgb / 0.502;
-		}
+	vec2 mt = (wpos.xy - marks_origin) / marks_step + 0.5;
+	vec2 mdx = dFdx(mt) / 256.0;
+	vec2 mdy = dFdy(mt) / 256.0;
+	if (all(greaterThan(mt, vec2(0.0))) && all(lessThan(mt, vec2(marks_size)))) {
+		vec2 tile = floor(mt / 256.0);
+		float layer = tile.y * ceil(float(marks_size.x) / 256.0) + tile.x;
+		c *= textureGrad(marks_tex, vec3(mt / 256.0 - tile, layer), mdx, mdy).rgb / 0.502;
 	}
 	ALBEDO = c;
 }

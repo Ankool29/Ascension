@@ -10,23 +10,13 @@ extends Node3D
 const TOP := 30.0
 const FLANK_X := 31.0  # la falaise reste de face jusque-là (grimpable), puis tourne
 const CELL := 0.5     # grille de recherche des prises
-const FX := 30.0      # demi-largeur de la falaise sculptée (prises), calculée une fois puis gardée en cache
+const FX := 30.0      # demi-largeur de la falaise grimpable (carte de hauteur, prises)
 const CLIMB_X := 29.0 # on peut commencer à grimper jusque-là
-const FSTEP := 0.025  # maille de la carte de hauteur du couloir
+const FSTEP := 0.025  # maille de la carte de hauteur
 const FY0 := -1.0
 
 enum { BONNE, MOYENNE, FRIABLE, BAC, LISSE }  # LISSE : roche sans prise (main) ou adhérence verticale (pied)
 const GRIP := [1.0, 0.8, 0.85, 2.2, 0.4]  # une prise moyenne fatigue comme si elle portait 1/0,8 du poids ; un bac repose
-## Teinte légère par qualité : bonne et bac un peu plus clairs, moyenne plus sombre ;
-## une friable ressemble à une bonne prise tant qu'on ne l'a pas repérée.
-const Q_TINT := [1.12, 0.9, 1.12, 1.15, 1.0]
-const FRIABLE_SEEN := Color(1.1, 0.8, 0.66)  # roche plus rousse : écaille repérée
-const GRANITE := Color(0.56, 0.545, 0.51)  # PAL_ROCK de style.gdshaderinc
-## Formes des prises sculptées.
-enum { S_BAC, S_ARETE, S_ECAILLE, S_REGLETTE, S_CRISTAL, S_PINCEE }
-## Relief de chaque forme : saillie, demi-largeur, hauteur sous le bord, retombée au-dessus (m).
-const SHAPE := [Vector4(0.11, 0.22, 0.22, 0.035), Vector4(0.06, 0.16, 0.12, 0.025), Vector4(0.04, 0.16, 0.13, 0.015),
-		Vector4(0.03, 0.13, 0.06, 0.02), Vector4(0.028, 0.035, 0.035, 0.0), Vector4(0.045, 0.025, 0.12, 0.0)]
 ## Vires : terrasses naturelles (x du centre, hauteur du dessus, largeur).
 const LEDGES := [Vector3(0.2, 11.7, 3.0), Vector3(-0.3, 21.8, 2.6), Vector3(-9.5, 7.5, 3.5), Vector3(10.5, 13.6, 3.0),
 		Vector3(-15.0, 18.5, 3.0), Vector3(17.0, 24.2, 3.5), Vector3(-21.0, 12.0, 3.0)]  # x, y, largeur
@@ -43,29 +33,19 @@ var hold_q := PackedInt32Array()
 var hold_alive: Array[bool] = []
 var hold_known: Array[bool] = []  # friable repérée en étudiant la voie (le reste d'un essai à l'autre)
 var hold_chalk: Array[bool] = []  # magnésie laissée par une main (le reste d'un essai à l'autre)
-var hold_shape := PackedInt32Array()
 var hold_stress := PackedFloat32Array()  # secondes passées sous charge (prises friables)
 var hold_break := PackedFloat32Array()   # charge tenue avant de céder
-var _hx := PackedVector2Array()  # centre de la prise (bord pour les arêtes)
-var _size := PackedFloat32Array()
-var _rot := PackedFloat32Array()
 var _grid := {}
 var _prof := PackedFloat32Array()
-var _lit := {}
-var ledge_front := PackedFloat32Array()  # z du bord avant de chaque vire
 
-# carte de hauteur et de couleur du couloir
-var _x0 := -FX  # bord gauche de la fenêtre sculptée
-var version := 0  # change quand la fenêtre se déplace (les indices de prises changent)
+var _x0 := -FX  # bord gauche de la carte de hauteur
 var _w := 0
 var _hh := 0
 var _h := PackedFloat32Array()
-var _cbase := PackedByteArray()  # couleur de la roche nue
-var _col := PackedByteArray()    # couleur affichée (teintes, magnésie, écailles repérées)
-var _himg: Image
-var _cimg: Image
-var _htex: ImageTexture
-var _ctex: ImageTexture
+var _marks: Array[Image] = []  # traces (magnésie, écailles repérées) par tuile de MARK_N texels
+var _marks_tex := Texture2DArray.new()
+var _n_holds := 0          # prises de la roche ; au-delà, appuis posés pendant l'essai (add_contact)
+var _broken: Array[int] = []  # prises cassées pendant l'essai
 var _rings := MultiMesh.new()  # surbrillance des prises à portée
 
 
@@ -74,13 +54,16 @@ func _ready() -> void:
 	noise.frequency = 0.45
 	noise.fractal_octaves = 3
 	_build_profile()
+	_load_height()
 	if not _load_cache():
-		_bake()
+		_gen_holds()
 		_save_cache()
-	_build_ledges()
-	_h_base = _h.duplicate()
+	_n_holds = hold_pos.size()
+	for i in _n_holds:
+		_place_hold(i)
+	_h_base = _h
 	_load_edits()
-	_make_textures()
+	_build_marks()
 	_build_rock()
 	_build_summit()
 	_build_rings()
@@ -214,12 +197,12 @@ func big_normal(y: float) -> Vector3:
 func _gen_holds() -> void:
 	_detect_natural()
 	for i in hold_pos.size():  # écailles friables : rebords qui sonnent creux
-		if hold_q[i] != BAC and _rng(roundi(_hx[i].x * 40.0), roundi(_hx[i].y * 40.0), 3).randf() < 0.12:
+		if hold_q[i] != BAC and _rng(roundi(hold_pos[i].x * 40.0), roundi(hold_pos[i].y * 40.0), 3).randf() < 0.12:
 			hold_q[i] = FRIABLE
 	var lo := _x0 + 0.15
 	var hi := _x0 + 2.0 * FX - 0.15
 	for k in range(ceili(lo / 0.45), floori(hi / 0.45) + 1):  # sortie au sommet, partout
-		_add_hold(k * 0.45, 29.65, BONNE, 1.2, true)
+		_add_hold(k * 0.45, 29.65, BONNE)
 
 
 ## Tirage fixé par l'endroit.
@@ -237,7 +220,7 @@ func _free(x: float, y: float, r: float) -> bool:
 	for gx in range(cx - g, cx + g + 1):
 		for gy in range(cy - g, cy + g + 1):
 			for i: int in _grid.get(Vector2i(gx, gy), []):
-				if _hx[i].distance_to(Vector2(x, y)) < r:
+				if Vector2(hold_pos[i].x - x, hold_pos[i].y - y).length() < r:
 					return false
 	return true
 
@@ -305,81 +288,23 @@ func _detect_natural() -> void:
 			continue
 		var drop: float = c[0]
 		var q := BAC if drop > 0.11 else (BONNE if drop > 0.05 else MOYENNE)
-		_add_hold(x, y, q, 1.0, true)
+		_add_hold(x, y, q)
 
 
-## Forme des prises sculptées : bac = grosse arête, bonne = arête, moyenne = réglette, friable = écaille.
-static func _shape_for(q: int) -> int:
-	match q:
-		BAC:
-			return S_BAC
-		BONNE:
-			return S_ARETE
-		MOYENNE:
-			return S_REGLETTE
-	return S_ECAILLE
-
-
-## natural : prise offerte par la roche (rien à sculpter, forme -1).
-func _add_hold(x: float, y: float, q: int, s: float, natural := false) -> void:
-	var rng := _rng(roundi(x * 40.0), roundi(y * 40.0), 7)
-	var shape := -1 if natural else _shape_for(q)
+func _add_hold(x: float, y: float, q: int) -> void:
 	var i := hold_pos.size()
-	_hx.append(Vector2(x, y))
-	_size.append(clampf(s, 0.85, 1.25))
-	_rot.append(0.0 if natural else rng.randf_range(-0.12, 0.12))
-	hold_shape.append(shape)
 	hold_q.append(q)
-	var st: Array = _state.get(Vector2i(roundi(x * 20.0), roundi(y * 20.0)), [true, false, false])
-	hold_alive.append(st[0])
-	hold_known.append(st[1])
-	hold_chalk.append(st[2])
+	hold_alive.append(true)
+	hold_known.append(false)
+	hold_chalk.append(false)
 	hold_stress.append(0.0)
-	hold_break.append(rng.randf_range(2.5, 6.0))
-	hold_pos.append(Vector3.ZERO)  # placé après la sculpture
+	hold_break.append(_rng(roundi(x * 40.0), roundi(y * 40.0), 7).randf_range(2.5, 6.0))
+	hold_pos.append(Vector3(x, y, 0.0))  # profondeur : _place_hold
 	hold_n.append(Vector3.BACK)
 	var key := Vector2i(floori(x / CELL), floori(y / CELL))
 	if not _grid.has(key):
 		_grid[key] = []
 	_grid[key].append(i)
-
-
-## Repère local de la prise : u le long du bord, v vers le haut (bord en v = 0).
-func _uv(i: int, x: float, y: float) -> Vector2:
-	var d := Vector2(x, y) - _hx[i]
-	var c := cos(_rot[i])
-	var s := sin(_rot[i])
-	return Vector2(d.x * c + d.y * s, -d.x * s + d.y * c) / _size[i]
-
-
-## Relief ajouté par la prise i au point (x, y).
-func _stamp(i: int, x: float, y: float) -> float:
-	if hold_shape[i] < 0:
-		return 0.0
-	var uv := _uv(i, x, y)
-	var p: Vector4 = SHAPE[hold_shape[i]]
-	var a := p.x * _size[i]
-	match hold_shape[i]:
-		S_CRISTAL:
-			return a * exp(-uv.length_squared() / (p.y * p.y))
-		S_PINCEE:  # nervure verticale
-			return a * exp(-pow(uv.x / p.y, 2.0)) * (1.0 - smoothstep(p.z * 0.6, p.z, absf(uv.y)))
-		S_ECAILLE:  # plaque décollée, plus épaisse en haut, bords nets
-			var fu := 1.0 - smoothstep(p.y - 0.02, p.y, absf(uv.x))
-			var fv := smoothstep(-p.z - 0.015, -p.z, uv.y) * (1.0 - smoothstep(0.0, 0.015, uv.y))
-			return a * fu * fv * (0.55 + 0.45 * clampf((uv.y + p.z) / p.z, 0.0, 1.0))
-	# arête, réglette, bac : un pan de roche plan qui avance sous le bord puis casse net au-dessus
-	var fu2 := clampf((p.y - absf(uv.x)) / (p.y * 0.25), 0.0, 1.0)
-	var g := clampf((uv.y + p.z) / p.z, 0.0, 1.0) if uv.y < 0.0 else 1.0 - smoothstep(0.0, p.w, uv.y)
-	return a * fu2 * g
-
-
-## Emprise de la prise (rayon, m).
-func _reach_of(i: int) -> float:
-	if hold_shape[i] < 0:
-		return 0.16
-	var p: Vector4 = SHAPE[hold_shape[i]]
-	return (maxf(p.y, p.z) + 0.05) * _size[i]
 
 
 # --- Carte de hauteur de la falaise (tirée du maillage par assets_src/make_cliff.py) ---
@@ -397,83 +322,12 @@ static func _read_rock(path: String) -> Variant:
 	return bytes_to_var(raw.slice(8).decompress(raw.decode_u32(4), FileAccess.COMPRESSION_GZIP))
 
 
-func _bake() -> void:
+func _load_height() -> void:
 	var d = _read_rock(ROCK_H)  # [largeur, hauteur, x0, y0, pas, PackedFloat32Array]
 	_w = d[0]
 	_hh = d[1]
 	_h = d[5]
 	assert(is_equal_approx(d[2], _x0) and is_equal_approx(d[3], FY0) and is_equal_approx(d[4], FSTEP))
-	# carte de couleur : gris neutre (128) que les traces (magnésie, écailles repérées) éclaircissent ou teintent ;
-	# le shader de la roche la multiplie à sa couleur
-	_cbase = PackedByteArray()
-	_cbase.resize(_w * _hh * 4)
-	_cbase.fill(128)
-	hold_pos = PackedVector3Array()
-	hold_n = PackedVector3Array()
-	hold_q = PackedInt32Array()
-	hold_alive = []
-	hold_known = []
-	hold_chalk = []
-	hold_shape = PackedInt32Array()
-	hold_stress = PackedFloat32Array()
-	hold_break = PackedFloat32Array()
-	_hx = PackedVector2Array()
-	_size = PackedFloat32Array()
-	_rot = PackedFloat32Array()
-	_grid = {}
-	_gen_holds()
-	_col = _cbase.duplicate()
-	for i in hold_pos.size():
-		_place_hold(i)
-		_paint(i)
-	_himg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RF, _h.to_byte_array())
-	_himg.convert(Image.FORMAT_RH)
-	_cimg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RGBA8, _col)
-
-
-func _make_textures() -> void:
-	_himg.generate_mipmaps()
-	_cimg.generate_mipmaps()
-	_htex = ImageTexture.create_from_image(_himg)
-	_ctex = ImageTexture.create_from_image(_cimg)
-
-
-## Bord avant de chaque vire (sur la roche générée).
-func _build_ledges() -> void:
-	for l: Vector3 in LEDGES:
-		var front := -99.0
-		var x := l.x - l.z * 0.4
-		while x <= l.x + l.z * 0.4:
-			front = maxf(front, depth(x, l.y - 0.05))
-			x += 0.1
-		ledge_front.append(front)
-
-
-# --- État des prises d'un essai à l'autre ---
-
-var _state := {}  # Vector2i (position à 5 cm) -> [vivante, friable repérée, magnésie]
-const CACHE := "user://paroi.cache"
-
-
-func center() -> float:
-	return 0.0
-
-
-func _key(i: int) -> Vector2i:
-	return Vector2i(roundi(_hx[i].x * 20.0), roundi(_hx[i].y * 20.0))
-
-
-func _save_state(i: int) -> void:
-	_state[_key(i)] = [hold_alive[i], hold_known[i], hold_chalk[i]]
-
-
-## La falaise entière est chargée : rien ne suit le grimpeur (gardé pour les appels existants).
-func track(_x: float, _y := 6.0) -> void:
-	pass
-
-
-func recenter_now(x: float) -> void:
-	track(x, 2.0)
 
 
 # --- Retouches à la main (éditeur de paroi) ---
@@ -486,7 +340,7 @@ const BLOCKS := ["rebord", "rebord_long", "reglette", "bac", "ecaille", "pincee"
 		"toit", "vire", "bosse", "creux", "gomme"]
 var edits: Array = []
 var _h_base := PackedFloat32Array()
-var _off := {}  # prises générées effacées par la gomme (et appuis périmés) : plus proposées
+var _off := {}  # prises effacées par la gomme : plus proposées
 
 
 func _load_edits() -> void:
@@ -508,19 +362,15 @@ func save_edits() -> void:
 			f.store_string(txt)
 
 
-## Remplace les retouches et met la paroi à jour (carte de hauteur, appuis, textures).
+## Remplace les retouches et met la paroi à jour (carte de hauteur, prises).
 func set_edits(list: Array) -> void:
 	edits = list
 	_apply_edits()
-	_upload_height()
 
 
 func _apply_edits() -> void:
 	_h = _h_base.duplicate()
 	_off.clear()
-	for i in hold_pos.size():
-		if hold_shape[i] == -2:
-			_off[i] = true  # appuis de roche d'avant : périmés
 	for pass_i in 2:  # la gomme d'abord, puis les reliefs posés par-dessus
 		for b: Dictionary in edits:
 			if (b.t == "gomme") != (pass_i == 0):
@@ -545,9 +395,8 @@ func _apply_edits() -> void:
 				for i in holds_in(Vector3(b.x, b.y, 0.0), 0.75 * float(b.s)):
 					if _edit_soft(b, hold_pos[i].x, hold_pos[i].y) > 0.5:
 						_off[i] = true
-	for i in hold_pos.size():  # prises générées : recollées à la roche retouchée
-		if not _off.has(i):
-			hold_pos[i].z = maxf(hold_pos[i].z, depth(hold_pos[i].x, hold_pos[i].y - 0.01) + 0.01)
+	for i in _n_holds:  # prises recollées à la roche retouchée (ou revenue à son état d'origine)
+		hold_pos[i].z = depth(hold_pos[i].x, hold_pos[i].y - 0.03) + 0.01
 
 
 ## Roche lisse (sans blocs, joints ni prises) : ce que laisse la gomme.
@@ -641,58 +490,29 @@ func edit_at(x: float, y: float, r := 0.25) -> int:
 	return best
 
 
-## Clé du cache : à augmenter (GEN) à chaque changement de la forme de la paroi ou des prises.
-const GEN := 3
+# --- Cache des prises : leur recherche parcourt toute la carte de hauteur (plusieurs secondes) ---
 
-
-static func _cache_key() -> int:
-	return hash([GEN, FX, FSTEP, TOP])
+const CACHE := "user://prises.cache"
+const GEN := 4  # à augmenter à chaque changement de la forme de la paroi ou de la recherche des prises
 
 
 func _load_cache() -> bool:
 	if not FileAccess.file_exists(CACHE):
 		return false
-	var f := FileAccess.open_compressed(CACHE, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
-	if f == null:
+	var d = FileAccess.open(CACHE, FileAccess.READ).get_var()
+	if not d is Array or d.size() != 3 or d[0] != GEN:
 		return false
-	var d = f.get_var()
-	if not d is Array or d.size() < 17 or d[0] != _cache_key():
-		return false
-	_w = d[1]
-	_hh = d[2]
-	_h = d[3]
-	_cbase = d[4]
-	_col = d[5]
-	hold_pos = d[6]
-	hold_n = d[7]
-	hold_q = d[8]
-	hold_alive = d[9]
-	hold_known = d[10]
-	hold_chalk = d[11]
-	hold_shape = d[12]
-	hold_stress = d[13]
-	hold_break = d[14]
-	_hx = d[15]
-	_size = d[16]
-	_rot = d[17]
-	_grid = {}
-	for i in hold_pos.size():
-		var key := Vector2i(floori(hold_pos[i].x / CELL), floori(hold_pos[i].y / CELL))
-		if not _grid.has(key):
-			_grid[key] = []
-		_grid[key].append(i)
-	_himg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RF, _h.to_byte_array())
-	_himg.convert(Image.FORMAT_RH)
-	_cimg = Image.create_from_data(_w, _hh, false, Image.FORMAT_RGBA8, _col)
+	for i in d[1].size():
+		_add_hold(d[1][i].x, d[1][i].y, d[2][i])
 	return true
 
 
 func _save_cache() -> void:
-	var f := FileAccess.open_compressed(CACHE, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
-	if f == null:
-		return
-	f.store_var([_cache_key(), _w, _hh, _h, _cbase, _col, hold_pos, hold_n, hold_q, hold_alive, hold_known,
-			hold_chalk, hold_shape, hold_stress, hold_break, _hx, _size, _rot])
+	if FileAccess.file_exists("user://paroi.cache"):  # ancien cache (10 Mo)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://paroi.cache"))
+	var f := FileAccess.open(CACHE, FileAccess.WRITE)
+	if f != null:
+		f.store_var([GEN, hold_pos, hold_q])
 
 
 ## Meilleur appui de roche autour de p dans la fenêtre (comme Cairn : on se pose partout, la forme décide) :
@@ -719,6 +539,9 @@ func grip_at(p: Vector3, r: float, foot: bool) -> Array:
 			var up := z - depth(x, y + 0.05)
 			var side := maxf(z - depth(x - 0.05, y), z - depth(x + 0.05, y))
 			var s := maxf(up, side * 0.6)
+			for b in _broken:  # l'écaille est partie : plus rien à tenir là
+				if Vector2(hold_pos[b].x - x, hold_pos[b].y - y).length() < 0.14:
+					s = 0.0
 			var score := minf(s, 0.09) - d * 0.12
 			if score > best:
 				best = score
@@ -742,150 +565,78 @@ func grip_at(p: Vector3, r: float, foot: bool) -> Array:
 	return [Vector3(bx, by, depth(bx, by - 0.01) + 0.01), normal(bx, by - 0.03), q, bs]
 
 
-## Appui de roche choisi par grip_at, ajouté comme prise le temps de la fenêtre (forme -2 : rien de sculpté).
+## Appui de roche choisi par grip_at, gardé jusqu'à la fin de l'essai. Il n'entre pas dans la grille de recherche :
+## un autre membre qui vise là juge la roche à nouveau (l'adhérence d'un pied n'est pas une prise de main).
 func add_contact(g: Array) -> int:
-	var i := hold_pos.size()
-	var pos: Vector3 = g[0]
-	hold_pos.append(pos)
+	hold_pos.append(g[0])
 	hold_n.append(g[1])
 	hold_q.append(g[2])
-	hold_shape.append(-2)
 	hold_alive.append(true)
 	hold_known.append(false)
 	hold_chalk.append(false)
 	hold_stress.append(0.0)
-	hold_break.append(999.0)
-	_hx.append(Vector2(pos.x, pos.y))
-	_size.append(0.0)
-	_rot.append(0.0)
-	var key := Vector2i(floori(pos.x / CELL), floori(pos.y / CELL))
-	if not _grid.has(key):
-		_grid[key] = []
-	_grid[key].append(i)
-	return i
+	hold_break.append(INF)
+	return hold_pos.size() - 1
 
 
-## Prise à cet endroit (à 3 cm près), ou -1 : retrouver une prise tenue quand la fenêtre change.
-func find_at(p: Vector3) -> int:
-	var best := -1
-	var bd := 0.03
-	for i in holds_in(p, 0.1):
-		var d := hold_pos[i].distance_to(p)
-		if d < bd:
-			bd = d
-			best = i
-	return best
-
-
-## Ajoute f(x, y) à la carte de hauteur sur un rectangle (m).
-func _apply_region(r: Rect2, f: Callable) -> void:
-	var i0 := maxi(0, int((r.position.x - _x0) / FSTEP))
-	var i1 := mini(_w - 1, int(ceil((r.end.x - _x0) / FSTEP)))
-	var j0 := maxi(0, int((r.position.y - FY0) / FSTEP))
-	var j1 := mini(_hh - 1, int(ceil((r.end.y - FY0) / FSTEP)))
-	for j in range(j0, j1 + 1):
-		var y := FY0 + j * FSTEP
-		for i in range(i0, i1 + 1):
-			_h[j * _w + i] += f.call(_x0 + i * FSTEP, y)
-
-
-## Sculpte (sign = 1) ou efface (sign = -1) la prise i.
-func _apply_hold(i: int, sign: float) -> void:
-	if hold_shape[i] < 0:
-		return
-	var rr := _reach_of(i)
-	var c := _hx[i]
-	_apply_region(Rect2(c.x - rr, c.y - rr, rr * 2.0, rr * 2.0), func(px: float, py: float) -> float:
-		return sign * _stamp(i, px, py))
-
-
-## Point de saisie : sur le bord (arêtes, écailles), au sommet (cristal, pincée).
+## Point de saisie : sur le dessus de la partie qui avance.
 func _place_hold(i: int) -> void:
-	var c := _hx[i]
-	if hold_shape[i] < 0:  # bord de bloc : on tient sur le dessus de la partie qui avance
-		hold_n[i] = normal(c.x, c.y - 0.05)
-		hold_pos[i] = Vector3(c.x, c.y, depth(c.x, c.y - 0.03) + 0.01)
-		return
-	var p: Vector4 = SHAPE[hold_shape[i]]
-	var y := c.y if hold_shape[i] != S_ECAILLE else c.y - 0.01
-	var n := normal(c.x, c.y - 0.04)
-	hold_n[i] = n
-	hold_pos[i] = Vector3(c.x, y, depth(c.x, y - 0.012) + 0.01)
-	if hold_shape[i] == S_CRISTAL or hold_shape[i] == S_PINCEE:
-		hold_pos[i] = surface(c.x, c.y) + n * 0.01
-	if p.x <= 0.0:
-		hold_pos[i] = surface(c.x, c.y)
+	var c := hold_pos[i]
+	hold_n[i] = normal(c.x, c.y - 0.05)
+	hold_pos[i].z = depth(c.x, c.y - 0.03) + 0.01
 
 
-## Couleur d'une prise : teinte de qualité, écaille repérée (rousse et fendue), magnésie sur le dessus.
-func _paint(i: int) -> void:
-	if hold_shape[i] == -2 or (hold_shape[i] < 0 and not (hold_q[i] == FRIABLE and hold_known[i])):
-		# appui de roche ou rebord : la roche telle quelle, seule la magnésie se voit
-		if hold_chalk[i] and hold_alive[i]:
-			_chalk_spot(_hx[i], i)
-		return
-	var rr := _reach_of(i)
-	var c := _hx[i]
-	var i0 := maxi(0, int((c.x - rr - _x0) / FSTEP))
-	var i1 := mini(_w - 1, int(ceil((c.x + rr - _x0) / FSTEP)))
-	var j0 := maxi(0, int((c.y - rr - FY0) / FSTEP))
-	var j1 := mini(_hh - 1, int(ceil((c.y + rr - FY0) / FSTEP)))
-	var a: float = (SHAPE[maxi(hold_shape[i], 0)] as Vector4).x * _size[i]
-	var tint := Color(1, 1, 1) * float(Q_TINT[hold_q[i]])
-	if hold_q[i] == FRIABLE and hold_known[i]:
-		tint = FRIABLE_SEEN
-	for j in range(j0, j1 + 1):
-		var y := FY0 + j * FSTEP
-		for k in range(i0, i1 + 1):
-			var x := _x0 + k * FSTEP
-			var o := (j * _w + k) * 4
-			var s := _stamp(i, x, y) / a if hold_alive[i] else 0.0
-			if hold_shape[i] < 0:  # bord de bloc : bande sous le bord
-				var d := Vector2(x, y) - _hx[i]
-				s = 0.0 if not hold_alive[i] else clampf(1.0 - absf(d.x) / 0.14, 0.0, 1.0) * \
-						(1.0 if d.y > -0.07 and d.y < 0.015 else 0.0)
-			var t := Color(1, 1, 1).lerp(tint, clampf(s * 2.0, 0.0, 1.0))
-			var col := Color(_cbase[o] / 255.0, _cbase[o + 1] / 255.0, _cbase[o + 2] / 255.0) * t
-			var uv := _uv(i, x, y)
-			if hold_alive[i] and hold_q[i] == FRIABLE and hold_known[i] and s > 0.2 \
-					and absf(uv.y + 0.06 + 0.012 * sin(uv.x * 60.0)) < 0.012:
-				col = col * 0.35  # fente sous l'écaille
-			_col[o] = int(clampf(col.r, 0.0, 1.0) * 255.0)
-			_col[o + 1] = int(clampf(col.g, 0.0, 1.0) * 255.0)
-			_col[o + 2] = int(clampf(col.b, 0.0, 1.0) * 255.0)
-	if hold_alive[i] and hold_chalk[i]:
-		_chalk_spot(_hx[i] + Vector2(0.0, 0.01), i)
+# --- Traces sur la roche ---
+# Carte grise (0,5 = rien) que le shader multiplie à la couleur de la roche, découpée en tuiles :
+# une trace ne renvoie que sa tuile à la carte graphique, pas toute la falaise.
+
+const MARK_N := 256
+const MARK_NONE := Color(0.502, 0.502, 0.502)
+const MARK_CHALK := Color(0.94, 0.94, 0.94)
+const MARK_FRIABLE := Color(0.56, 0.4, 0.33)  # roche plus rousse : écaille repérée
+const MARK_CRACK := Color(0.2, 0.15, 0.12)
 
 
-## Magnésie : petite trace irrégulière (quelques centimètres) là où les doigts se posent, pas un pavé blanc.
-func _chalk_spot(c: Vector2, seed_i: int) -> void:
-	var i0 := maxi(0, int((c.x - 0.08 - _x0) / FSTEP))
-	var i1 := mini(_w - 1, int(ceil((c.x + 0.08 - _x0) / FSTEP)))
-	var j0 := maxi(0, int((c.y - 0.06 - FY0) / FSTEP))
-	var j1 := mini(_hh - 1, int(ceil((c.y + 0.04 - FY0) / FSTEP)))
-	for j in range(j0, j1 + 1):
-		for k in range(i0, i1 + 1):
-			var d := (Vector2(_x0 + k * FSTEP, FY0 + j * FSTEP) - c) / Vector2(0.065, 0.04)
-			var n := fposmod(sin(k * 12.9898 + j * 78.233 + seed_i) * 43758.5453, 1.0)
-			var m := (1.0 - smoothstep(0.4, 1.0, d.length() + (n - 0.5) * 0.5)) * (0.25 + 0.3 * n)
+func _build_marks() -> void:
+	var img := Image.create_empty(MARK_N, MARK_N, true, Image.FORMAT_RGBA8)
+	img.fill(MARK_NONE)
+	img.generate_mipmaps()
+	for k in ceili(float(_w) / MARK_N) * ceili(float(_hh) / MARK_N):
+		_marks.append(img.duplicate())
+	_marks_tex.create_from_images(_marks)
+
+
+## Tache irrégulière de demi-axes r autour de c, d'opacité a.
+func _mark(c: Vector2, r: Vector2, col: Color, a: float) -> void:
+	var cols := ceili(float(_w) / MARK_N)
+	var dirty := {}
+	for j in range(maxi(0, floori((c.y - r.y - FY0) / FSTEP)), mini(_hh - 1, ceili((c.y + r.y - FY0) / FSTEP)) + 1):
+		for k in range(maxi(0, floori((c.x - r.x - _x0) / FSTEP)), mini(_w - 1, ceili((c.x + r.x - _x0) / FSTEP)) + 1):
+			var d := (Vector2(_x0 + k * FSTEP, FY0 + j * FSTEP) - c) / r
+			var n := fposmod(sin(k * 12.9898 + j * 78.233) * 43758.5453, 1.0)
+			var m := (1.0 - smoothstep(0.4, 1.0, d.length() + (n - 0.5) * 0.5)) * a * (0.6 + 0.8 * n)
 			if m <= 0.0:
 				continue
-			var o := (j * _w + k) * 4
-			for ch in 3:
-				_col[o + ch] = int(lerpf(_col[o + ch], 240.0, m))
+			var t := (j / MARK_N) * cols + k / MARK_N
+			var px := _marks[t].get_pixel(k % MARK_N, j % MARK_N)
+			_marks[t].set_pixel(k % MARK_N, j % MARK_N, px.lerp(col, minf(m, 1.0)))
+			dirty[t] = true
+	for t: int in dirty:
+		_marks[t].generate_mipmaps()
+		_marks_tex.update_layer(_marks[t], t)
 
 
-func _upload_color() -> void:
-	_cimg.set_data(_w, _hh, false, Image.FORMAT_RGBA8, _col)
-	_cimg.generate_mipmaps()
-	_ctex.update(_cimg)
-
-
-func _upload_height() -> void:
-	var img := Image.create_from_data(_w, _hh, false, Image.FORMAT_RF, _h.to_byte_array())
-	img.convert(Image.FORMAT_RH)
-	img.generate_mipmaps()
-	_htex.update(img)
+## Traces de la prise i : écaille repérée (rousse et fendue), magnésie ; plus rien si elle a cédé.
+func _paint(i: int) -> void:
+	var c := Vector2(hold_pos[i].x, hold_pos[i].y)
+	if not hold_alive[i]:
+		_mark(c + Vector2(0.0, -0.03), Vector2(0.25, 0.14), MARK_NONE, 100.0)
+		return
+	if hold_q[i] == FRIABLE and hold_known[i]:
+		_mark(c + Vector2(0.0, -0.03), Vector2(0.17, 0.075), MARK_FRIABLE, 1.0)
+		_mark(c + Vector2(0.0, -0.06), Vector2(0.13, 0.03), MARK_CRACK, 0.7)
+	if hold_chalk[i]:
+		_mark(c + Vector2(0.0, -0.01), Vector2(0.065, 0.04), MARK_CHALK, 0.4)
 
 
 # --- Maillages ---
@@ -895,9 +646,10 @@ func _build_rock() -> void:
 	var d = _read_rock(ROCK_MESH)  # [[cx, cy, portée, [pos, normales, couleurs, indices]...]...]
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://shaders/rockmesh.gdshader")
-	mat.set_shader_parameter("marks_tex", _ctex)
+	mat.set_shader_parameter("marks_tex", _marks_tex)
 	mat.set_shader_parameter("marks_origin", Vector2(_x0, FY0))
-	mat.set_shader_parameter("marks_extent", Vector2((_w - 1) * FSTEP, (_hh - 1) * FSTEP))
+	mat.set_shader_parameter("marks_step", FSTEP)
+	mat.set_shader_parameter("marks_size", Vector2i(_w, _hh))
 	var outline := ShaderMaterial.new()
 	outline.shader = preload("res://shaders/outline.gdshader")
 	outline.set_shader_parameter("width", 0.012)
@@ -928,16 +680,11 @@ func _build_rock() -> void:
 			add_child(mi)
 
 
-## Roche nue (les flancs tournent déjà dans base_depth).
-func flank_depth(x: float, y: float) -> float:
-	return base_depth(x, y)
-
-
 ## Plateau du sommet : part du bord de la paroi (petite corniche) et monte doucement vers l'arrière.
 func summit_point(x: float, d: float) -> Vector3:
 	var y := TOP + 0.02 + 0.06 * d + 4.0 * smoothstep(8.0, 60.0, d) \
 			+ noise.get_noise_2d(x * 0.15, d * 0.15 + 40.0) * 1.5 * minf(d / 6.0, 1.0)
-	return Vector3(x, y, flank_depth(x, TOP) + 0.3 - d)
+	return Vector3(x, y, base_depth(x, TOP) + 0.3 - d)
 
 
 func _build_summit() -> void:
@@ -963,14 +710,10 @@ func _build_summit() -> void:
 			var a := j * nx + i
 			var c := a + nx
 			idx.append_array([a, c, a + 1, a + 1, c, c + 1])
-	add_child(_terrain_mesh(verts, idx, Color(), cols))
+	add_child(_terrain_mesh(verts, idx, cols))
 
 
-func _terrain_mesh(verts: PackedVector3Array, idx: PackedInt32Array, col: Color,
-		cols := PackedColorArray()) -> MeshInstance3D:
-	if cols.is_empty():
-		cols.resize(verts.size())
-		cols.fill(col)
+func _terrain_mesh(verts: PackedVector3Array, idx: PackedInt32Array, cols: PackedColorArray) -> MeshInstance3D:
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
@@ -1069,27 +812,17 @@ func _build_rings() -> void:
 
 # --- Interface avec le grimpeur ---
 
-func hold_color(i: int) -> Color:
-	if hold_q[i] == FRIABLE and hold_known[i]:
-		return GRANITE * FRIABLE_SEEN
-	return GRANITE * float(Q_TINT[hold_q[i]])
-
-
 func reveal(i: int) -> void:
 	hold_known[i] = true
-	_save_state(i)
 	if hold_alive[i]:
 		_paint(i)
-		_upload_color()
 
 
 ## Une main est passée par là : traces de magnésie.
 func chalk(i: int) -> void:
 	if not hold_chalk[i]:
 		hold_chalk[i] = true
-		_save_state(i)
 		_paint(i)
-		_upload_color()
 
 
 func holds_in(center: Vector3, radius: float) -> Array[int]:
@@ -1107,18 +840,6 @@ func holds_in(center: Vector3, radius: float) -> Array[int]:
 	return out
 
 
-## Prise vivante la plus proche de p (à moins de radius) et à moins de reach de root, ou -1.
-func find_hold(p: Vector3, radius: float, root: Vector3, reach: float) -> int:
-	var best := -1
-	var bd := radius
-	for i in holds_in(p, radius):
-		var d := hold_pos[i].distance_to(p)
-		if d <= bd and hold_pos[i].distance_to(root) <= reach:
-			bd = d
-			best = i
-	return best
-
-
 func nearest_hold(x: float, y: float) -> int:
 	var p := surface(x, y)
 	var best := -1
@@ -1131,11 +852,8 @@ func nearest_hold(x: float, y: float) -> int:
 	return best
 
 
-
-
 ## Surbrillance : index -> 1 (à portée) ou 2 (sera saisie au relâché) : anneaux autour des prises.
 func set_lit(levels: Dictionary) -> void:
-	_lit = levels
 	var k := 0
 	for i: int in levels:
 		if k >= _rings.instance_count:
@@ -1151,31 +869,20 @@ func set_lit(levels: Dictionary) -> void:
 
 func break_hold(i: int) -> Vector3:
 	hold_alive[i] = false
-	_save_state(i)
-	_apply_hold(i, -1.0)
+	_broken.append(i)
 	_paint(i)
-	_upload_height()
-	_upload_color()
-	_lit.erase(i)
 	return hold_pos[i]
 
 
-## Remet les prises cassées (nouvel essai). Les friables repérées et la magnésie restent.
+## Remet les prises cassées et oublie les appuis posés (nouvel essai). Les friables repérées et la magnésie restent.
 func restore() -> void:
-	var changed := false
-	for i in hold_pos.size():
-		if not hold_alive[i]:
-			hold_alive[i] = true
-			_save_state(i)
-			_apply_hold(i, 1.0)
-			_paint(i)
-			changed = true
-		hold_stress[i] = 0.0
-	for k: Vector2i in _state.keys():  # hors de la fenêtre aussi
-		_state[k][0] = true
-	if changed:
-		_upload_height()
-		_upload_color()
+	for a in [hold_pos, hold_n, hold_q, hold_alive, hold_known, hold_chalk, hold_stress, hold_break]:
+		a.resize(_n_holds)
+	hold_stress.fill(0.0)
+	for i in _broken:
+		hold_alive[i] = true
+		_paint(i)
+	_broken.clear()
 	set_lit({})
 
 

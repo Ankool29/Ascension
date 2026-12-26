@@ -35,6 +35,7 @@ func place(p: Vector3, a: float) -> void:
 	heading = a
 	_speed = 0.0
 	move = Vector2.ZERO
+	climber.look.relax()
 	for i in 2:
 		_plant[i] = _ground(_rest_foot(i))
 		_swing[i] = -1.0
@@ -76,8 +77,8 @@ func _blocked(p: Vector3) -> bool:
 	if Mountain.cliff(p.x) < 0.3:
 		return false
 	if pos.y < Wall.TOP - 2.0:
-		return p.z < wall.flank_depth(p.x, clampf(pos.y + 1.0, 0.0, Wall.TOP)) + 0.45
-	return p.z > wall.flank_depth(p.x, Wall.TOP) - 0.4
+		return p.z < wall.depth(p.x, clampf(pos.y + 1.0, 0.0, Wall.TOP)) + 0.45
+	return p.z > wall.base_depth(p.x, Wall.TOP) - 0.4
 
 
 ## Au pied de la falaise (partout où elle est grimpable) : on peut se mettre à grimper.
