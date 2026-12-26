@@ -53,5 +53,5 @@
   marche arrêtée d'après la roche lisse et non la vraie roche.
 - À voir : certaines prises signalées sont de légers bombements qu'on ne lit pas à l'œil sur la roche.
 - À voir : une écaille qui cède ne change pas la roche affichée (seule sa trace disparaît).
-- À corriger (étape 19) : il reste des trous entre des blocs (vers x = 4, y = 9), par où l'on voit la montagne ; 71 % des
-  prises ne se lisent pas sur la roche.
+- Corrigé (étape 19) : trous entre les blocs, prises invisibles, effet mur de pierre : falaise refaite.
+- À voir (étape 19) : les voies forment des colonnes de prises serrées, un peu « échelle » ; difficulté à juger au doigt.

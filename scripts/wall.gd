@@ -1,9 +1,9 @@
 class_name Wall
 extends Node3D
-## Paroi de granit de 30 m, dans l'esprit de Cairn : une falaise fracturée (bancs, joints, blocs taillés par plans)
-## générée hors du jeu (assets_src/make_cliff.py) en maillage fin, avec la carte de hauteur qui en est tirée
-## (profondeur z selon x et y, le grimpeur est du côté des z positifs). Les prises naissent de la géométrie :
-## là où la roche avance sous un rebord, on tient. Vires et fissure font partie de la roche.
+## Falaise de granit de 30 m, composée hors du jeu comme par un ouvreur de voies (assets_src/make_paroi.py) : grandes
+## formes, voies, rochers réunis en une seule surface, prises sculptées. Le jeu en lit le maillage, la carte de hauteur
+## (profondeur z selon x et y, le grimpeur est du côté des z positifs) et les prises ; partout ailleurs, la forme de la
+## roche décide de l'appui (`grip_at`).
 ## Sections : départ couché, vertical, dalle, dévers, fissure, sortie.
 
 
@@ -20,7 +20,6 @@ const GRIP := [1.0, 0.8, 0.85, 2.2, 0.4]  # une prise moyenne fatigue comme si e
 ## Vires : terrasses naturelles (x du centre, hauteur du dessus, largeur).
 const LEDGES := [Vector3(0.2, 11.7, 3.0), Vector3(-0.3, 21.8, 2.6), Vector3(-9.5, 7.5, 3.5), Vector3(10.5, 13.6, 3.0),
 		Vector3(-15.0, 18.5, 3.0), Vector3(17.0, 24.2, 3.5), Vector3(-21.0, 12.0, 3.0)]  # x, y, largeur
-const LEDGE_DEPTH := 0.35
 const PROF_Y0 := -3.0
 const PROF_STEP := 0.1
 
@@ -55,9 +54,6 @@ func _ready() -> void:
 	noise.fractal_octaves = 3
 	_build_profile()
 	_load_height()
-	if not _load_cache():
-		_gen_holds()
-		_save_cache()
 	_n_holds = hold_pos.size()
 	for i in _n_holds:
 		_place_hold(i)
@@ -127,7 +123,7 @@ static func in_crack(y: float) -> bool:
 
 
 ## Roche nue lissée (profil des sections, grands bombements, flancs qui tournent, fissure) : la falaise générée
-## (rock/falaise_*.bin) ajoute ses blocs par-dessus ; sert hors de la carte de hauteur (marche, montagne, herbe).
+## (rock/paroi_*.bin) ajoute son relief par-dessus ; sert hors de la carte de hauteur (marche, montagne, herbe).
 func base_depth(x: float, y: float) -> float:
 	y = clampf(y, -2.0, TOP)
 	var d := _profile(y) + 0.3 * sin(x * 0.45 + y * 0.17) + noise.get_noise_2d(x, y) * 0.07
@@ -153,6 +149,11 @@ func depth(x: float, y: float) -> float:
 	var ty := fy - j
 	var a := j * _w + i
 	return lerpf(lerpf(_h[a], _h[a + 1], tx), lerpf(_h[a + _w], _h[a + _w + 1], tx), ty)
+
+
+## Roche la plus avancée au pied de la paroi, à hauteur d'homme.
+func front(x: float) -> float:
+	return maxf(depth(x, 0.3), maxf(depth(x, 1.0), depth(x, 1.7)))
 
 
 func surface(x: float, y: float) -> Vector3:
@@ -191,26 +192,6 @@ func big_normal(y: float) -> Vector3:
 
 
 # --- Prises ---
-
-## Prises : celles que la roche offre (rebords des blocs), dont une partie friable, et la sortie au sommet.
-## Rien n'est sculpté : ce qu'on voit est ce qu'on tient (et partout ailleurs, l'appui de roche de grip_at).
-func _gen_holds() -> void:
-	_detect_natural()
-	for i in hold_pos.size():  # écailles friables : rebords qui sonnent creux
-		if hold_q[i] != BAC and _rng(roundi(hold_pos[i].x * 40.0), roundi(hold_pos[i].y * 40.0), 3).randf() < 0.12:
-			hold_q[i] = FRIABLE
-	var lo := _x0 + 0.15
-	var hi := _x0 + 2.0 * FX - 0.15
-	for k in range(ceili(lo / 0.45), floori(hi / 0.45) + 1):  # sortie au sommet, partout
-		_add_hold(k * 0.45, 29.65, BONNE)
-
-
-## Tirage fixé par l'endroit.
-static func _rng(a: int, b: int, salt: int) -> RandomNumberGenerator:
-	var r := RandomNumberGenerator.new()
-	r.seed = hash(Vector3i(a, b, salt))
-	return r
-
 
 ## Aucune prise à moins de r de (x, y).
 func _free(x: float, y: float, r: float) -> bool:
@@ -252,53 +233,17 @@ func _seam(x: float, y: float) -> bool:
 	return maxf(hx, hy) > 0.012 or (in_crack(y) and absf(x - crack_x(y)) < 0.05)
 
 
-func _in_ledge(x: float, y: float) -> bool:
-	for l: Vector3 in LEDGES:
-		if absf(x - l.x) < l.z * 0.5 + 0.15 and y > l.y - 0.6 and y < l.y + 0.15:
-			return true
-	return false
-
-
-## Prises de la roche : là où la surface recule nettement en montant (le dessus d'un bloc qui avance).
-## La qualité vient de la profondeur de la marche.
-func _detect_natural() -> void:
-	var cand: Array = []
-	var i0 := 8
-	var i1 := _w - 8
-	for j in range(3, _hh - 4):
-		var y := FY0 + j * FSTEP
-		if y < 0.3 or y > 29.4:
-			continue
-		for i in range(i0, i1, 2):
-			var a := j * _w + i
-			var drop := _h[a - _w] - _h[a + 2 * _w]
-			if drop < 0.022:
-				continue
-			if drop < _h[a - 2 * _w] - _h[a + _w] or drop < _h[a] - _h[a + 3 * _w]:
-				continue  # pas le bord lui-même
-			# un vrai bord a de la largeur
-			if _h[a - _w - 3] - _h[a + 2 * _w - 3] < 0.012 or _h[a - _w + 3] - _h[a + 2 * _w + 3] < 0.012:
-				continue
-			cand.append([drop, i, j])
-	cand.sort_custom(func(p: Array, q: Array) -> bool: return p[0] > q[0] if p[0] != q[0] else p[2] * 100000 + p[1] < q[2] * 100000 + q[1])
-	for c: Array in cand:
-		var x := _x0 + int(c[1]) * FSTEP
-		var y := FY0 + (int(c[2]) + 0.5) * FSTEP
-		if _in_ledge(x, y) or not _free(x, y, 0.26):
-			continue
-		var drop: float = c[0]
-		var q := BAC if drop > 0.11 else (BONNE if drop > 0.05 else MOYENNE)
-		_add_hold(x, y, q)
-
-
+## Une prise de la roche ; le hasard (tenue d'une friable) est fixé par l'endroit.
 func _add_hold(x: float, y: float, q: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2i(roundi(x * 40.0), roundi(y * 40.0)))
 	var i := hold_pos.size()
 	hold_q.append(q)
 	hold_alive.append(true)
 	hold_known.append(false)
 	hold_chalk.append(false)
 	hold_stress.append(0.0)
-	hold_break.append(_rng(roundi(x * 40.0), roundi(y * 40.0), 7).randf_range(2.5, 6.0))
+	hold_break.append(rng.randf_range(2.5, 6.0))
 	hold_pos.append(Vector3(x, y, 0.0))  # profondeur : _place_hold
 	hold_n.append(Vector3.BACK)
 	var key := Vector2i(floori(x / CELL), floori(y / CELL))
@@ -307,10 +252,12 @@ func _add_hold(x: float, y: float, q: int) -> void:
 	_grid[key].append(i)
 
 
-# --- Carte de hauteur de la falaise (tirée du maillage par assets_src/make_cliff.py) ---
+# --- Fichiers de la falaise ---
 
-const ROCK_H := "res://rock/falaise_h.bin"
-const ROCK_MESH := "res://rock/falaise_mesh.bin"
+const ROCK_GAME := "res://rock/paroi_jeu.bin"
+const ROCK_MESH := "res://rock/paroi_mesh.bin"
+## Qualité de chaque type de prise (make_paroi.TYPES) : bac, rebord, réglette, écaille, fissure, trou, pincée.
+const TYPE_Q := [BAC, BONNE, MOYENNE, BONNE, BONNE, MOYENNE, MOYENNE]
 
 
 ## Lit un fichier de rock/ : [magie (4), taille décompressée (u32), données gzip d'une Variant].
@@ -323,11 +270,15 @@ static func _read_rock(path: String) -> Variant:
 
 
 func _load_height() -> void:
-	var d = _read_rock(ROCK_H)  # [largeur, hauteur, x0, y0, pas, PackedFloat32Array]
+	var d = _read_rock(ROCK_GAME)  # [largeur, hauteur, carte, positions, types, friables]
 	_w = d[0]
 	_hh = d[1]
-	_h = d[5]
-	assert(is_equal_approx(d[2], _x0) and is_equal_approx(d[3], FY0) and is_equal_approx(d[4], FSTEP))
+	_h = d[2]
+	assert(_w == roundi(2.0 * FX / FSTEP) + 1)
+	for i in d[3].size():
+		_add_hold(d[3][i].x, d[3][i].y, FRIABLE if d[5][i] == 1 else TYPE_Q[d[4][i]])
+	for k in range(ceili((0.15 - FX) / 0.45), floori((FX - 0.15) / 0.45) + 1):  # bord du sommet, partout
+		_add_hold(k * 0.45, TOP - 0.04, BONNE)
 
 
 # --- Retouches à la main (éditeur de paroi) ---
@@ -490,31 +441,6 @@ func edit_at(x: float, y: float, r := 0.25) -> int:
 	return best
 
 
-# --- Cache des prises : leur recherche parcourt toute la carte de hauteur (plusieurs secondes) ---
-
-const CACHE := "user://prises.cache"
-const GEN := 4  # à augmenter à chaque changement de la forme de la paroi ou de la recherche des prises
-
-
-func _load_cache() -> bool:
-	if not FileAccess.file_exists(CACHE):
-		return false
-	var d = FileAccess.open(CACHE, FileAccess.READ).get_var()
-	if not d is Array or d.size() != 3 or d[0] != GEN:
-		return false
-	for i in d[1].size():
-		_add_hold(d[1][i].x, d[1][i].y, d[2][i])
-	return true
-
-
-func _save_cache() -> void:
-	if FileAccess.file_exists("user://paroi.cache"):  # ancien cache (10 Mo)
-		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://paroi.cache"))
-	var f := FileAccess.open(CACHE, FileAccess.WRITE)
-	if f != null:
-		f.store_var([GEN, hold_pos, hold_q])
-
-
 ## Meilleur appui de roche autour de p dans la fenêtre (comme Cairn : on se pose partout, la forme décide) :
 ## rebord avec la roche qui recule au-dessus (bonne prise, bac si profond), bord de côté (latérale), sinon roche lisse :
 ## adhérence pour un pied (meilleure si la paroi est couchée), presque rien pour une main.
@@ -641,43 +567,70 @@ func _paint(i: int) -> void:
 
 # --- Maillages ---
 
-## Falaise : tuiles de 6 m, chacune en deux niveaux de détail (fin de près, allégé au loin).
+## Falaise : tuiles de 6 m, chacune en deux niveaux de détail (fin de près, allégé au loin), avec leurs traits d'encre.
 func _build_rock() -> void:
-	var d = _read_rock(ROCK_MESH)  # [[cx, cy, portée, [pos, normales, couleurs, indices]...]...]
+	_build_backing()
+	var d = _read_rock(ROCK_MESH)  # [[cx, cy, portée, [[pos, normales, couleurs, indices, traits...]...]]...]
 	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://shaders/rockmesh.gdshader")
+	mat.shader = preload("res://shaders/paroi.gdshader")
 	mat.set_shader_parameter("marks_tex", _marks_tex)
 	mat.set_shader_parameter("marks_origin", Vector2(_x0, FY0))
 	mat.set_shader_parameter("marks_step", FSTEP)
 	mat.set_shader_parameter("marks_size", Vector2i(_w, _hh))
-	var outline := ShaderMaterial.new()
-	outline.shader = preload("res://shaders/outline.gdshader")
-	outline.set_shader_parameter("width", 0.012)
-	var flags := Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	var ink := ShaderMaterial.new()
+	ink.shader = preload("res://shaders/encre.gdshader")
 	for t: Array in d:
 		var lods: Array = t[3]
 		for k in lods.size():
 			var l: Array = lods[k]
-			var arr := []
-			arr.resize(Mesh.ARRAY_MAX)
-			arr[Mesh.ARRAY_VERTEX] = l[0]
-			arr[Mesh.ARRAY_NORMAL] = l[1]
-			arr[Mesh.ARRAY_CUSTOM0] = l[2]
-			arr[Mesh.ARRAY_INDEX] = l[3]
-			var mesh := ArrayMesh.new()
-			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
 			var mi := MeshInstance3D.new()
-			mi.mesh = mesh
+			mi.mesh = _surface(l[0], l[1], l[2], Mesh.ARRAY_CUSTOM_RGBA8_UNORM, l[3])
 			mi.material_override = mat
-			mi.position = Vector3(t[0], t[1], 0.0)
-			var r: float = t[2]
-			if r > 0.0 and lods.size() > 1:
-				if k == 0:
-					mi.visibility_range_end = r
-					mi.material_overlay = outline  # contour seulement de près
-				else:
-					mi.visibility_range_begin = r
-			add_child(mi)
+			var li := MeshInstance3D.new()
+			li.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			li.material_override = ink
+			if not l[6].is_empty():
+				li.mesh = _surface(l[4], null, l[5], Mesh.ARRAY_CUSTOM_RGBA_HALF, l[6])
+			for m: MeshInstance3D in [mi, li]:
+				m.position = Vector3(t[0], t[1], 0.0)
+				if lods.size() > 1:
+					if k == 0:
+						m.visibility_range_end = t[2]
+					else:
+						m.visibility_range_begin = t[2]
+				add_child(m)
+
+
+## Fond de roche sombre 1,5 m derrière la surface : une fente d'un pixel entre deux tuiles ne laisse jamais voir le ciel.
+func _build_backing() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for y in range(0, 31, 2):
+		for x in range(-54, 55, 2):
+			st.add_vertex(Vector3(x, y, base_depth(x, y) - 1.5))
+	for j in 15:
+		for i in 54:
+			var a := j * 55 + i
+			for k in [a, a + 55, a + 1, a + 1, a + 55, a + 56]:
+				st.add_index(k)
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = Toon.mat(Color(0.34, 0.34, 0.37))
+	add_child(mi)
+
+
+static func _surface(pos: PackedVector3Array, normals: Variant, custom: PackedByteArray, format: int,
+		idx: PackedInt32Array) -> ArrayMesh:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = pos
+	arr[Mesh.ARRAY_NORMAL] = normals
+	arr[Mesh.ARRAY_CUSTOM0] = custom
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, format << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	return mesh
 
 
 ## Plateau du sommet : part du bord de la paroi (petite corniche) et monte doucement vers l'arrière.
@@ -898,4 +851,4 @@ func ledge_at(p: Vector3) -> int:
 func ledge_anchor(k: int, x: float) -> Vector3:
 	var l: Vector3 = LEDGES[k]
 	x = clampf(x, l.x - l.z * 0.5 + 0.1, l.x + l.z * 0.5 - 0.1)
-	return Vector3(x, l.y + 0.03, base_depth(x, l.y) + LEDGE_DEPTH * 0.55)
+	return Vector3(x, l.y + 0.03, depth(x, l.y - 0.08) - 0.12)  # en retrait du bord

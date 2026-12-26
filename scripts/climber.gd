@@ -364,10 +364,11 @@ func _candidate(i: int, root: Vector3, n: Vector3, p: Vector3) -> int:
 
 ## Appui de roche autour de p (on se pose partout, la forme de la roche donne la qualité), s'il est atteignable.
 func _contact(i: int, root: Vector3, n: Vector3, p: Vector3) -> Array:
-	var g := wall.grip_at(p, GRAB_R, i >= LF)
-	if g.is_empty() or not _reach_point(i, g[0], root, n):
-		return []
-	return g
+	for r in [GRAB_R, GRAB_R * 0.5, 0.0]:  # le meilleur bord des environs, sinon plus près, sinon là où l'on vise
+		var g := wall.grip_at(p, r, i >= LF)
+		if not g.is_empty() and _reach_point(i, g[0], root, n):
+			return g
+	return []
 
 
 func stick_end(i: int) -> void:

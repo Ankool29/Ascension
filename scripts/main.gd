@@ -286,11 +286,11 @@ func _ui() -> void:
 	layer.add_child(editor)
 	editor.try_route.connect(func(x: float) -> void:
 		_leave_editor()
-		_walk_at(Vector3(x, 0.0, wall.base_depth(x, 0.5) + 1.5), 0.0)
+		_walk_at(Vector3(x, 0.0, wall.front(x) + 1.5), 0.0)
 		_start_climb())
 	editor.leave.connect(func() -> void:
 		_leave_editor()
-		_walk_at(Vector3(editor.cx, 0.0, wall.base_depth(editor.cx, 0.5) + 3.0), 0.0))
+		_walk_at(Vector3(editor.cx, 0.0, wall.front(editor.cx) + 3.0), 0.0))
 
 
 func _enter_editor() -> void:

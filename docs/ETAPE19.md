@@ -51,3 +51,8 @@ On ne copie ni ses modèles ni ses parois : seulement cette méthode, automatis�
   Contrôles : 0 trou, 108 prises sur 109 avec un vrai bord, écart maximal de 0,69 m sur chaque voie, 98 000 triangles.
 - À reprendre en 19b : nervures (pincées) en forme de cristal, quelques plaques encore trop géométriques, types de
   prises pas assez reconnaissables entre eux, aucune montée essayée.
+- 19b (dans le jeu) : falaise entière, 6 voies (centrale, dièdre, pilier, poches, grande dalle, directe), 1 027 prises
+  typées, 0 trou, 395 000 triangles fins (contre 1,2 million). Blocs aux faces obliques et ébréchées (plus de cubes).
+  Relief tassé autour de chaque voie ; plus long mouvement d'une prise à la suivante : 0,64 à 0,99 m. Robot : 9 m en
+  moyenne contre 2 m sur l'ancienne falaise ; il n'atteint pas le sommet.
+  Corrigé au passage : un membre lâchait quand le meilleur bord des environs était hors de portée (`Climber._contact`).

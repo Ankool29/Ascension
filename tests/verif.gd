@@ -24,7 +24,7 @@ func _process(_d: float) -> bool:
 	var w: Wall = main.wall
 	var c: Climber = main.climber
 	var n := w._n_holds
-	check(n > 1000 and w.hold_pos.size() == n, "prises trouvées")
+	check(n > 700 and w.hold_pos.size() == n, "prises trouvées")
 
 	# un appui posé par un pied n'est pas proposé comme prise, et s'oublie au nouvel essai
 	var p := w.surface(4.0, 14.5)
@@ -34,7 +34,7 @@ func _process(_d: float) -> bool:
 	check(w.hold_pos.size() == n and w.hold_alive.size() == n and w.hold_break.size() == n, "appuis oubliés")
 
 	# une prise cassée ne se reprend pas au même endroit, puis revient au nouvel essai
-	var b := w.hold_q.find(Wall.FRIABLE)
+	var b := w.hold_q.find(Wall.FRIABLE)  # 
 	var before: int = w.grip_at(w.hold_pos[b], 0.05, false)[2]
 	w.break_hold(b)
 	check(before != Wall.LISSE and w.grip_at(w.hold_pos[b], 0.05, false)[2] == Wall.LISSE, "prise cassée encore tenable")

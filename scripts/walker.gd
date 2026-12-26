@@ -77,13 +77,13 @@ func _blocked(p: Vector3) -> bool:
 	if Mountain.cliff(p.x) < 0.3:
 		return false
 	if pos.y < Wall.TOP - 2.0:
-		return p.z < wall.depth(p.x, clampf(pos.y + 1.0, 0.0, Wall.TOP)) + 0.45
+		return p.z < wall.front(p.x) + 0.45
 	return p.z > wall.base_depth(p.x, Wall.TOP) - 0.4
 
 
 ## Au pied de la falaise (partout où elle est grimpable) : on peut se mettre à grimper.
 func can_climb() -> bool:
-	return absf(pos.x) < Wall.CLIMB_X + 3.0 and pos.y < 1.5 and pos.z < wall.base_depth(pos.x, 0.5) + 2.5
+	return absf(pos.x) < Wall.CLIMB_X + 3.0 and pos.y < 1.5 and pos.z < wall.front(pos.x) + 2.2
 
 
 func _ground(p: Vector3) -> Vector3:
