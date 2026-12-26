@@ -42,3 +42,12 @@ On ne copie ni ses modèles ni ses parois : seulement cette méthode, automatis�
 - **19b — Toute la falaise** dans le jeu, à la place de l'actuelle.
 - **19c — Parois à la carte** : le générateur prend une recette (hauteur, forme, roche, voies, difficulté). C'est ce
   qui servira à construire la montagne entière.
+
+## Fait
+- 19a (maquette, hors du jeu) : `assets_src/make_paroi.py` — grandes formes, 89 rochers imbriqués réunis par une union
+  exacte (`manifold3d`), déformés d'un bloc, puis prises ajoutées ou creusées le long de deux voies (pans restés en
+  avant `flake`, pans partis `scoop`, plaques décollées, poches, nervures, fissures), éclats, tremblé final.
+  `shaders/paroi.gdshader` (granit, creux) et `shaders/encre.gdshader` (un ruban d'encre par arête vive).
+  Contrôles : 0 trou, 108 prises sur 109 avec un vrai bord, écart maximal de 0,69 m sur chaque voie, 98 000 triangles.
+- À reprendre en 19b : nervures (pincées) en forme de cristal, quelques plaques encore trop géométriques, types de
+  prises pas assez reconnaissables entre eux, aucune montée essayée.
