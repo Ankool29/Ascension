@@ -54,4 +54,6 @@
 - À voir : certaines prises signalées sont de légers bombements qu'on ne lit pas à l'œil sur la roche.
 - À voir : une écaille qui cède ne change pas la roche affichée (seule sa trace disparaît).
 - Corrigé (étape 19) : trous entre les blocs, prises invisibles, effet mur de pierre : falaise refaite.
-- À voir (étape 19) : les voies forment des colonnes de prises serrées, un peu « échelle » ; difficulté à juger au doigt.
+- Corrigé (19c) : voies en « échelle » : plus aucune voie ni prise ajoutée, la roche se fend et on lit ses bords.
+- À voir (19c) : aucune montée complète prouvée par le robot ; difficulté et lisibilité à juger au doigt ; fluidité et
+  temps de chargement sur le téléphone (maillage de 31 Mo contre 20).

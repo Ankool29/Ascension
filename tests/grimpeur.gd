@@ -1,27 +1,40 @@
 extends SceneTree
 # Grimpeur qui regarde : monte chaque membre vers la meilleure prise atteignable près de la ligne, se repose aux bons endroits.
-const R := {"centrale": [[0,0],[0.6,5],[0.2,11.7],[0.7,16],[-0.3,21.8],[-0.1,27],[0.3,30]], "diedre": [[-7.5,0],[-9,7.5],[-11.5,13],[-15,18.5],[-14.2,24],[-15.5,30]], "pilier": [[8,0],[9.2,7],[10.5,13.6],[9.6,20],[11,30]], "poches": [[15,0],[16.2,8],[15.4,16],[17,24.2],[17.6,30]], "dalle": [[-22,0],[-20.4,6],[-21,12],[-23,20],[-22,30]], "directe": [[24,0],[25,9],[23.8,18],[25.4,24],[24.6,30]]}
+# X=abscisse de départ. Boussole : tests/reste.json, l'effort restant de chaque prise (make_paroi.py).
 var main: Node3D; var c: Climber; var w: Wall
-var line: Array; var f := 0; var ph := 0; var limb := 0; var tgt := Vector3.ZERO; var top := 0.0; var stuck := 0; var falls := 0; var seen := {}; var rest := 0; var why := ""
-func lx(y: float) -> float:
-	for k in line.size() - 1:
-		if y <= line[k + 1][1]: return lerpf(line[k][0], line[k + 1][0], (y - line[k][1]) / (line[k + 1][1] - line[k][1]))
-	return line[-1][0]
+var reste: Array; var shake := 0; var clears := 0; var x0 := 0.0; var f := 0; var ph := 0; var limb := 0; var tgt := Vector3.ZERO; var top := 0.0; var stuck := 0; var falls := 0; var seen := {}; var rest := 0; var why := ""
+## Avancée d'un point : l'opposé de l'effort restant de la prise la plus proche du but.
+func along(p: Vector3) -> float:
+	var b := 60.0 - p.y * 0.2
+	for h in w.holds_in(p, 0.45): b = minf(b, left(h) + w.hold_pos[h].distance_to(p))
+	return -b
+func left(h: int) -> float:
+	return reste[h] if h < reste.size() else (0.0 if w.hold_pos[h].y > Wall.TOP - 0.1 else 60.0 - w.hold_pos[h].y * 0.2)
 func _initialize():
-	line = R[OS.get_environment("R")]
+	x0 = float(OS.get_environment("X")); reste = JSON.parse_string(FileAccess.get_file_as_string("res://tests/reste.json")); seed(int(OS.get_environment("SEED")))
 	main = load("res://scenes/main.tscn").instantiate(); root.add_child(main)
 func done(m: String) -> bool:
-	print("%s : %s, haut %.1f m, %d s" % [OS.get_environment("R"), m, top, f / 30]); return true
+	print("x=%s : %s, haut %.1f m, fin en %s, %d s" % [OS.get_environment("X"), m, top, c.B.snapped(Vector3.ONE * 0.1), f / 30]); return true
 func _process(_d):
 	f += 1
 	if f == 3:
 		w = main.wall; c = main.climber
-		main._walk_at(Vector3(line[0][0], 0, w.front(line[0][0]) + 1.5), 0.0); main._start_climb()
+		main._walk_at(Vector3(x0, 0, w.front(x0) + 1.5), 0.0); main._start_climb()
+	if f == 5 and OS.get_environment("Y") != "":  # départ en pleine paroi, pour essayer le haut seul
+		var b := Vector3(x0, float(OS.get_environment("Y")), 0); b.z = w.depth(b.x, b.y) + 0.35
+		c.B = b
+		for i in 4:
+			var q := b + Vector3(Climber.SIDE[i] * 0.22, 0.55 if i < 2 else -0.7, 0)
+			var bd := 9.0
+			for h in w.holds_in(q, 0.6):
+				var d := w.hold_pos[h].distance_to(q)
+				if d < bd and not h in c.hold_id: bd = d; c.hold_id[i] = h; c.anchor[i] = w.hold_pos[h]; c.attached[i] = true
 	if f < 10: return false
 	top = maxf(top, c.B.y)
+	if OS.get_environment("FRAIS") != "": c.fatigue.fill(0.0)  # sans fatigue : ne juge que la roche
 	if c.won: return done("SOMMET")
 	if c.falling and c._caught == false: return done("chute " + str(c.fatigue.map(func(x): return snappedf(x, 0.1))))
-	if f > 30 * 600: return done("temps ecoule")
+	if f > 30 * 2400: return done("temps ecoule")
 	var n := w.smooth_normal(c.B.x, c.B.y); var r := Climber._right(c.U, n)
 	if ph == 0:
 		if rest > 0: rest -= 1; return false
@@ -31,40 +44,44 @@ func _process(_d):
 		var best := -1.0; limb = -1
 		for i in 4:
 			var root := c._root(i, c.B, c.U, r)
-			var cur: float = c.anchor[i].y if c.attached[i] else 0.0
-			var other: float = c.anchor[i ^ 1].y
+			var cur: float = along(c.anchor[i]) if c.attached[i] else -99.0
+			var off := 0.0 if c.attached[i] else 0.8  # un membre dans le vide passe d'abord
+			var other: float = along(c.anchor[i ^ 1]) if c.attached[i ^ 1] else -99.0
 			for k in Wall.LEDGES.size():  # vire : mains puis pieds dessus
 				var a := w.ledge_anchor(k, root.x + Climber.SIDE[i] * 0.1)
-				if a.distance_to(root) < c.reach(i) and a.y > cur + 0.05 and c._reach_point(i, a, root, n) and (i < 2 or c.B.y > a.y + 0.2):
-					var v := minf(a.y - cur, 0.7) + 0.3
+				if a.distance_to(root) < c.reach(i) and along(a) > cur + 0.05 and c._reach_point(i, a, root, n) and (i < 2 or c.B.y > a.y + 0.2):
+					var v := minf(along(a) - cur, 0.7) + 0.3 + off
 					if v > best: best = v; limb = i; tgt = a
 			for h in w.holds_in(root, 1.3):
 				var p := w.hold_pos[h]
 				if h == c.hold_id[i] or not c.can_reach(i, h, root, n): continue
-				var gain := minf(p.y - cur, 0.7) - absf(p.x - lx(p.y) - Climber.SIDE[i] * 0.2) * 0.25 - maxf(p.y - other - 0.45, 0.0)
+				var ap: float = -left(h); var gain: float = off + minf(ap - cur, 0.7) - (maxf(ap - other - 0.45, 0.0) if other > -90 else 0.0) - 0.15 * seen.get([i, roundi(p.x * 8), roundi(p.y * 8)], 0) + (randf() if shake > 0 else 0.0)
 				gain += 0.12 * (Wall.GRIP[w.hold_q[h]] - 1.0) if i < 2 else 0.0
-				if gain > best and p.y > cur + 0.05: best = gain; limb = i; tgt = p
+				if gain > best and (shake > 0 or ap > cur + 0.05): best = gain; limb = i; tgt = p
 			if i < 2:  # main : aussi les bords naturels
 				for dy in [0.2, 0.35, 0.5, 0.7, 0.85]:
 					for dx in [-0.1, 0.1, 0.3]:
 						var g := w.grip_at(Vector3(root.x + Climber.SIDE[i] * dx, root.y + dy, 0), 0.1, false)
-						if g.is_empty() or g[2] == Wall.LISSE or g[0].y < cur + 0.05: continue
+						if g.is_empty() or g[2] == Wall.LISSE or along(g[0]) < cur + 0.05: continue
 						if not (c._reach_point(i, g[0], root, n) or c._reach_point(i, g[0], root + c.U * c._push_room(), n)): continue
-						var v: float = minf(g[0].y - cur, 0.7) - absf(g[0].x - lx(g[0].y) - Climber.SIDE[i] * 0.2) * 0.25 - maxf(g[0].y - other - 0.45, 0.0) - 0.15
+						var v: float = off + minf(along(g[0]) - cur, 0.7) - (maxf(along(g[0]) - other - 0.45, 0.0) if other > -90 else 0.0) - 0.15 - 0.15 * seen.get([i, roundi(g[0].x * 8), roundi(g[0].y * 8)], 0)
 						if v > best: best = v; limb = i; tgt = g[0]
-			if i >= 2 and c.attached[i]:  # pied : n'importe où sur la roche, s'il traîne
+			if i >= 2:  # pied : n'importe où sur la roche, s'il traîne
 				var hy := minf(c.anchor[0].y, c.anchor[1].y)
 				for dy in [-0.25, -0.38, -0.5, -0.62]:
 					for dx in [-0.05, 0.1, 0.25]:
 						var q := Vector3(root.x + Climber.SIDE[i] * dx, root.y + dy, 0)
-						if q.y > hy - 0.75 or q.y < cur + 0.1: continue
+						if q.y > hy - 0.6 or q.distance_to(c.anchor[i]) < 0.12: continue
 						var g := w.grip_at(q, 0.1, true)
 						if g.is_empty() or not c._reach_point(i, g[0], root, n): continue
-						var v: float = minf(g[0].y - cur, 0.5) + [0.12, 0.05, 0.0, 0.12, -0.12][g[2]] + (0.15 if other > cur + 0.05 else 0.0)
+						var v: float = (randf() if shake > 0 else 0.0) + off + clampf(along(g[0]) - cur, -0.3, 0.5) + [0.12, 0.05, 0.0, 0.12, -0.12][g[2]] + (0.15 if other > cur + 0.05 else 0.0)
 						v -= 0.2 * seen.get([i, roundi(g[0].x * 8), roundi(g[0].y * 8)], 0)
 						if v > best: best = v; limb = i; tgt = g[0]
+		shake = maxi(shake - 1, 0)
 		if limb < 0 or best < 0.06:
 			stuck += 1
+			if clears < 6 and stuck > 20: seen.clear(); clears += 1; stuck = 0
+			if stuck < 40: shake = 6
 			if stuck > 40:
 				for i in 4:
 					var root := c._root(i, c.B, c.U, r); var a := []

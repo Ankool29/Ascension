@@ -40,7 +40,8 @@ On ne copie ni ses modèles ni ses parois : seulement cette méthode, automatis�
 - **19a — Maquette** : un pan de 12 × 15 m avec une grande forme, deux voies et les 7 types de prises. Captures de
   loin, à distance de jeu et de près. Rien ne change dans le jeu avant l'accord du joueur.
 - **19b — Toute la falaise** dans le jeu, à la place de l'actuelle.
-- **19c — Parois à la carte** : le générateur prend une recette (hauteur, forme, roche, voies, difficulté). C'est ce
+- **19c — Paroi sans voies** : ajoutée à la demande du joueur (« les voies ne font pas naturelles du tout »).
+- **19d — Parois à la carte** : le générateur prend une recette (hauteur, forme, roche, voies, difficulté). C'est ce
   qui servira à construire la montagne entière.
 
 ## Fait
@@ -56,3 +57,8 @@ On ne copie ni ses modèles ni ses parois : seulement cette méthode, automatis�
   Relief tassé autour de chaque voie ; plus long mouvement d'une prise à la suivante : 0,64 à 0,99 m. Robot : 9 m en
   moyenne contre 2 m sur l'ancienne falaise ; il n'atteint pas le sommet.
   Corrigé au passage : un membre lâchait quand le meilleur bord des environs était hors de portée (`Climber._contact`).
+- 19c (dans le jeu) : plus de voies, de couloirs aplanis ni de prises ajoutées. Feuilles de granit calées sur trois
+  directions de cassure, 4 628 bords lus dans la roche, pied plus cassé, toits limités à 20 cm d'un coup.
+  Calcul : quatre passages du sol au sommet, plus long mouvement 0,65 à 0,78 m.
+  Robot avec fatigue : 4 à 18 m, 10,6 m en moyenne. Sans fatigue : jusqu'à 26 m depuis le sol ; sommet atteint en
+  partant de 21 m (x = -15). Jamais du sol au sommet d'une traite. Le robot a changé : pas comparable aux 9 m de 19b.

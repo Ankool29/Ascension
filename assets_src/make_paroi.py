@@ -1,8 +1,8 @@
-"""Falaise du jeu, composée comme par un ouvreur de voies (étape 19) : grandes formes, voies, rochers imbriqués, prises.
+"""Falaise du jeu (étape 19c) : du granit qui se fend, sans voie ni prise dessinée.
 
-Tout est solide : des rochers convexes réunis par une union exacte (manifold3d), donc une seule surface fermée, sans
-trou, aux arêtes nettes. Elle est posée sur la roche lisse du jeu (Wall.base_depth, exportée par assets_src/export_base.gd
-dans /tmp/base.bin). Les prises sont ajoutées ou creusées sur cette surface, à taille de main, avec leur type.
+Tout est solide (manifold3d), donc une seule surface fermée aux arêtes nettes : grandes formes, feuilles détachées le
+long des mêmes directions de cassure, fissures, vires. Elle est posée sur la roche lisse du jeu (Wall.base_depth,
+exportée par assets_src/export_base.gd dans /tmp/base.bin). Les prises sont lues ensuite, là où la roche offre un bord.
 Repère : x à droite, y en haut, z vers le grimpeur. Écrit :
 - rock/paroi_mesh.bin : tuiles de 6 m, fines de près et allégées au loin, avec leurs traits d'encre ;
 - rock/paroi_jeu.bin : carte de hauteur 2,5 cm (|x| <= 30 m) et prises (position, type, friable).
@@ -11,15 +11,20 @@ Usage : godot --headless --path . -s res://assets_src/export_base.gd ; python3 a
 Dépendances : numpy, scipy, trimesh, manifold3d.
 """
 import gzip
+import heapq
+import json
 import math
 import os
 import struct
 import subprocess
 
+import cv2
 import manifold3d as mf
 import numpy as np
 import trimesh
 from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -166,72 +171,8 @@ class Field:
 		return np.stack([np.cross(v, n), v, n], 1)
 
 
-# --- Prises : [ajouts], [creux] dans le repère (u, v, n) de la roche ---
-
 def hull(p):
 	return M.hull_points(np.asarray(p, float))
-
-
-def edge(w, rng, slope=0.12):
-	"""Ligne brisée d'un bord de rupture : points (u, v), un peu en pente, jamais droite."""
-	u = np.array([-0.5, rng.uniform(-0.36, -0.2), rng.uniform(-0.12, 0.05), rng.uniform(0.15, 0.32), 0.5]) * w
-	t = rng.uniform(-slope, slope)
-	return [(a, a * t - 0.35 * w * abs(a / w) ** 3 * rng.uniform(0.2, 1.4) + rng.uniform(-0.01, 0.01)) for a in u]
-
-
-def flake(w, h, d, rng):
-	"""Pan de roche resté en avant : on tient son bord du haut, il se fond dans la paroi vers le bas."""
-	e, side = edge(w, rng), rng.uniform(-0.25, 0.25) * w
-	p = [(u, v, d * k) for (u, v), k in zip(e, (0.1, 0.8, 1.0, 0.85, 0.05))]
-	p += [(u * 1.05, v - 0.01, -0.12) for u, v in e]
-	p += [(e[1][0] * 0.8 + side, -h * 0.5, d * 0.6), (e[3][0] * 0.7 + side, -h * 0.35, d * 0.7), (-w * 0.38 + side * 0.6, -h * 0.55, -0.02),
-			(-w * 0.12 + side, -h, -0.02), (w * 0.2 + side, -h * 0.9, -0.02), (w * 0.42 + side * 0.5, -h * 0.45, -0.02),
-			(side, -h, -0.12)]
-	return hull(p)
-
-
-def scoop(w, h, d, rng):
-	"""Pan de roche parti : il laisse une marche sur laquelle on tient, le creux s'efface vers le haut."""
-	e, side = edge(w, rng), rng.uniform(-0.25, 0.25) * w
-	p = [(u, v, -d * k) for (u, v), k in zip(e, (0.05, 0.85, 1.0, 0.8, 0.1))]
-	p += [(u * 1.04, v - 0.004, 0.25) for u, v in e]
-	for u, v in ((-0.42, 0.45), (-0.2, 0.85), (0.12, 1.0), (0.4, 0.55)):
-		p += [(u * w + side * v, v * h, 0.0), (u * w + side * v, v * h, 0.25)]
-	return hull(p)
-
-
-def hold(kind, rng):
-	r = rng.uniform
-	if kind == "bac":  # gros pan en avant et cassure derrière : on y passe toute la main
-		w = r(0.5, 0.9)
-		return [flake(w, r(0.5, 0.9), 0.1, rng)], [scoop(w * 0.8, r(0.2, 0.4), 0.05, rng)]
-	if kind in ("rebord", "reglette"):  # même forme, en relief ou en creux, plus ou moins profonde
-		d = r(0.05, 0.07) if kind == "rebord" else r(0.028, 0.036)
-		w, h = (r(0.4, 0.95), r(0.35, 0.8)) if kind == "rebord" else (r(0.26, 0.55), r(0.22, 0.5))
-		return ([flake(w, h, d, rng)], []) if rng.random() < 0.45 else ([], [scoop(w, h, d, rng)])
-	if kind == "ecaille":  # plaque à moitié décollée : on tient le haut et un côté, une fente la sépare de la roche
-		w, h, s = r(0.45, 0.75), r(0.6, 1.1), rng.choice([-1, 1])
-		pl = flake(w, h, 0.085, rng)
-		gap = hull([(u, v, n) for u in (-w * 0.3 * s, w * 0.7 * s) for v, n in ((0.12, -0.01), (0.12, 0.028))]
-				+ [(w * 0.55 * s, -h * 0.5, -0.005), (w * 0.6 * s, -h * 0.5, 0.02), (-w * 0.1 * s, -0.16, 0.0)])
-		return [pl], [gap]
-	if kind == "trou":  # poche irrégulière, ouverte vers le haut
-		a, b = r(0.07, 0.1), r(0.045, 0.06)
-		p = []
-		for t in np.linspace(0, 2 * math.pi, 7, endpoint=False) + r(0, 1):
-			k = r(0.8, 1.15)
-			p += [(a * k * math.cos(t), b * k * math.sin(t), 0.12), (a * 0.7 * k * math.cos(t), b * 0.7 * k * math.sin(t) - 0.03, -0.09)]
-		return [], [hull(p)]
-	if kind == "pincee":  # côte arrondie à saisir entre le pouce et les doigts : la roche est partie des deux côtés
-		h, w = r(0.45, 0.7), r(0.055, 0.075)
-		cut = []
-		for sd in (-1, 1):
-			a, b = r(0.16, 0.3), r(-0.1, 0.1)
-			cut.append(hull([(sd * w * 0.5, h * 0.3, -0.045), (sd * w * 0.5, -h * 0.3, -0.045), (sd * w * 0.75, h * 0.32, 0.2), (sd * w * 0.75, -h * 0.32, 0.2),
-					(sd * (w + a), b + h * 0.2, 0.0), (sd * (w + a), b - h * 0.15, 0.0), (sd * (w + a), b, 0.2), (sd * w * 0.9, h * 0.55, 0.0),
-					(sd * w * 1.2, -h * 0.6, 0.0), (sd * w, h * 0.55, 0.2), (sd * w * 1.2, -h * 0.6, 0.2)]))
-		return [], cut
-	raise ValueError(kind)
 
 
 def crack(pts, field, w, deep):
@@ -381,267 +322,271 @@ def wobble(p):
 	return q + d
 
 
-def readable(f, kind, c):
-	"""La prise a-t-elle un vrai bord sous les doigts : la roche recule d'au moins 1,5 cm au-dessus, à côté ou dedans."""
-	g = np.arange(-0.14, 0.141, 0.02)
-	x, y = np.meshgrid(c[0] + g, c[1] + g)
-	z = f.at(x.ravel(), y.ravel()).reshape(x.shape)
-	up = (z[:-2] - z[2:]).max()
-	side = np.abs(z[:, 2:] - z[:, :-2]).max()
-	return max(up, side if kind in ("fissure", "pincee", "trou") else 0.0) > 0.015
-
-
 # Vires (Wall.LEDGES) : x, y du dessus, largeur
 LEDGES = [(0.2, 11.7, 3.0), (-0.3, 21.8, 2.6), (-9.5, 7.5, 3.5), (10.5, 13.6, 3.0), (-15.0, 18.5, 3.0), (17.0, 24.2, 3.5),
 		(-21.0, 12.0, 3.0)]
 crack_x = lambda y: 0.4 * math.sin(y * 0.8)  # Wall.crack_x : fissure de la voie centrale, de 21,5 à 27,5 m
-# Voies : ligne (x, y), écart entre deux prises de main (m ; chaque main en saute une, elle monte d'au plus 50 cm), prises qui font son caractère
-ROUTES = {
-	"centrale": ([(0, 0), (0.6, 5), (0.2, 11.7), (0.7, 16), (-0.3, 21.8), (crack_x(27), 27), (0.3, 30)], 0.25, "rebord bac ecaille rebord reglette"),
-	"dièdre": ([(-7.5, 0), (-9.0, 7.5), (-11.5, 13), (-15, 18.5), (-14.2, 24), (-15.5, 30)], 0.28, "ecaille fissure rebord pincee fissure reglette"),
-	"pilier": ([(8, 0), (9.2, 7), (10.5, 13.6), (9.6, 20), (11, 30)], 0.29, "pincee rebord reglette ecaille trou"),
-	"poches": ([(15, 0), (16.2, 8), (15.4, 16), (17, 24.2), (17.6, 30)], 0.29, "trou trou rebord trou reglette"),
-	"grande dalle": ([(-22, 0), (-20.4, 6), (-21, 12), (-23, 20), (-22, 30)], 0.29, "reglette rebord reglette ecaille reglette"),
-	"directe": ([(24, 0), (25, 9), (23.8, 18), (25.4, 24), (24.6, 30)], 0.33, "reglette pincee trou rebord"),
-}
+# Directions de cassure du granit (degrés) : tout ce qui casse suit l'une d'elles, à quelques degrés près
+FLAT, STEEP, SLANT = 9.0, 84.0, 122.0
 
 
-def on_route(line, y):
-	return float(np.interp(y, [q[1] for q in line], [q[0] for q in line]))
+def zone(x, y, freq, seed):
+	x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+	return vnoise3(np.stack([x.ravel(), y.ravel(), np.zeros(x.size)], 1), freq, seed).reshape(x.shape)
 
 
-def passage(name, line, holds, f):
-	"""Preuve que la voie passe : la chaîne de prises du sol au sommet dont le plus long mouvement est le plus court
-	possible ; et le plus grand ressaut de la roche (avancée sur 40 cm de haut) que le corps doit franchir."""
-	P = [(c[0], c[1]) for _, c in holds if abs(c[0] - on_route(line, c[1])) < 1.1]
-	P += [(a + k, b) for a, b, w in LEDGES for k in (-0.6, 0, 0.6) if abs(a - on_route(line, b)) < 1.2]
-	P += [(on_route(line, TOP) + k, TOP - 0.04) for k in (-0.45, 0, 0.45)]
-	if name == "centrale":
-		P += [(crack_x(y), y) for y in np.arange(21.8, 27.4, 0.25)]
-	P = np.array(P)
+def sheet(cx, cy, w, h, rng):
+	"""Contour d'une feuille de granit : quelques parallélogrammes calés sur les cassures, donc un bord en marches
+	d'escalier irrégulières, coins abattus, côtés brisés. Renvoie un prisme aux flancs obliques."""
+	out = []
+	steep = rng.choice([STEEP, SLANT], p=[0.75, 0.25]) + rng.normal(0, 5)
+	for k in range(rng.integers(2, 6)):
+		a, b = math.radians(FLAT + rng.normal(0, 7)), math.radians(steep + rng.normal(0, 4))
+		u, v = np.array([math.cos(a), math.sin(a)]), np.array([math.cos(b), math.sin(b)])
+		ww, hh = w * rng.uniform(0.35, 0.8), h * rng.uniform(0.3, 0.8)
+		c = np.array([cx, cy]) + u * rng.uniform(-0.3, 0.3) * w + v * rng.uniform(-0.3, 0.3) * h
+		q = [c + u * ww * i + v * hh * j for i, j in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))]
+		pts = []
+		for i in range(4):
+			p0, p1, pm = q[i], q[(i + 1) % 4], q[i - 1]
+			if rng.random() < 0.5:  # coin abattu
+				pts += [p0 + (pm - p0) * rng.uniform(0.08, 0.35), p0 + (p1 - p0) * rng.uniform(0.08, 0.35)]
+			else:
+				pts.append(p0)
+			L = np.linalg.norm(p1 - p0)
+			t, side = rng.uniform(0.35, 0.5), np.array([-(p1 - p0)[1], (p1 - p0)[0]]) / L
+			while t < 0.68:  # côté brisé
+				pts.append(p0 + (p1 - p0) * t + side * rng.normal(0, min(0.05 * L, 0.16)))
+				t += max(rng.uniform(0.15, 0.4), 0.25 / L)
+		out.append(mf.CrossSection([np.array(pts)]))
+	m = M.extrude(mf.CrossSection.batch_boolean(out, mf.OpType.Add), 9.0).translate([0, 0, -4.5])
+	S = np.array([[1, 0, np.clip(rng.normal(0, 0.3), -0.6, 0.6)], [0, 1, np.clip(rng.normal(0.02, 0.22), -0.4, 0.45)], [0, 0, 1.0]])
+	return m.translate([-cx, -cy, 0]).transform(np.hstack([S, np.zeros((3, 1))])).translate([cx, cy, 0])
+
+
+def find_holds(f, x_max=29.5):
+	"""Prises : là où la roche sculptée offre un bord. Rien n'est ajouté : on lit la carte de hauteur."""
+	st = f.st
+
+	def step(z):
+		"""Marche nette (la roche recule sur 7,5 cm), pente de la roche juste avant et juste après déduite."""
+		a = np.zeros_like(z)
+		slope = np.maximum(z[:-11] - z[4:-7], z[7:-4] - z[11:]) * 0.75
+		a[5:-6] = z[4:-7] - z[7:-4] - np.maximum(slope, 0)
+		return np.maximum(a, 0)
+	up = step(f.z)
+	side = np.maximum(step(f.z.T).T, step(f.z.T[::-1])[::-1].T)
+	wide = lambda q: cv2.blur(np.minimum(q, 0.12).astype(np.float32), (5, 1))  # assez large pour des doigts
+	up = wide(up)
+	tall = cv2.blur(np.minimum(side, 0.12).astype(np.float32), (1, 9))
+	score = np.maximum(up, tall * 0.55)
+	yy = f.y0 + np.arange(f.h) * st
+	xx = f.x0 + np.arange(f.w) * st
+	score[(yy < 0.5) | (yy > TOP - 0.25)] = 0
+	score[:, np.abs(xx) > x_max] = 0
+	k = int(0.3 / st) | 1
+	peak = (score >= cv2.dilate(score, np.ones((k, k), np.uint8)) - 1e-6) & (score > 0.02)
+	out, taken = [], {}
+	js, is_ = np.where(peak)
+	for q in np.argsort(-score[js, is_], kind="stable"):
+		j, i = js[q], is_[q]
+		x, y = xx[i], yy[j]
+		c = (int(x // 0.25), int(y // 0.25))
+		if any(math.hypot(x - a, y - b) < 0.2 for di in (-1, 0, 1) for dj in (-1, 0, 1) for a, b in taken.get((c[0] + di, c[1] + dj), ())):
+			continue
+		taken.setdefault(c, []).append((x, y))
+		s = score[j, i]
+		kind = "fissure" if up[j, i] < tall[j, i] * 0.55 else ("bac" if s > 0.09 else "rebord" if s > 0.045 else "reglette")
+		out.append((kind, np.array([x, y, f.z[j, i]])))
+	return out
+
+
+def passages(holds, f):
+	"""Chemins du sol au sommet : à chaque fois celui dont le plus long mouvement est le plus court, puis on retire ses
+	environs (1,5 m) et on recommence. Renvoie [(plus long mouvement, où, ligne)]."""
+	P = np.array([(c[0], c[1]) for _, c in holds] + [(a + k, b) for a, b, w in LEDGES for k in (-1, -0.5, 0, 0.5, 1)]
+			+ [(x, TOP - 0.04) for x in np.arange(-29, 29.1, 0.45)])
 	Q = np.column_stack([P, f.at(P[:, 0], P[:, 1] - 0.03)])
-	best = np.where(P[:, 1] < 1.9, 0.0, 99.0)  # atteignables debout au pied
-	at = np.zeros((len(P), 2))  # milieu du plus long mouvement de la chaîne
-	left = np.ones(len(P), bool)
-	while left.any():
-		k = int(np.argmin(np.where(left, best, 999)))
-		left[k] = False
-		d = np.linalg.norm(Q - Q[k], axis=1)
-		new = np.maximum(best[k], d)
-		up = left & (new < best)
-		at[up] = np.where((d[up] >= best[k])[:, None], (P[k] + P[up]) / 2, at[k])
-		best[up] = new[up]
-	t = np.where(P[:, 1] > TOP - 0.1)[0]
-	e = t[np.argmin(best[t])]
-	y = np.arange(0.5, TOP - 0.6, 0.1)
-	x = np.array([on_route(line, q) for q in y])
-	step = f.at(x, y + 0.4, True) - f.at(x, y, True)
-	return best[e], at[e][1], step.max(), y[int(step.argmax())], tuple(at[e])
+	pairs = cKDTree(Q).query_pairs(1.6, output_type="ndarray")
+	L = np.linalg.norm(Q[pairs[:, 0]] - Q[pairs[:, 1]], axis=1)
+	near = [[] for _ in P]
+	for (a, b), l in zip(pairs, L):
+		near[a].append((b, l))
+		near[b].append((a, l))
+	alive, out = np.ones(len(P), bool), []
+	for _ in range(6):
+		best, frm = np.full(len(P), 99.0), np.full(len(P), -1)
+		heap = [(0.0, 0.0, int(i)) for i in np.where(alive & (P[:, 1] < 1.9))[0]]
+		for _, _, i in heap:
+			best[i] = 0
+		done, end = np.zeros(len(P), bool), -1
+		while heap:
+			m, l, i = heapq.heappop(heap)
+			if done[i]:
+				continue
+			done[i] = True
+			if P[i, 1] > TOP - 0.1:
+				end = i
+				break
+			for j, d in near[i]:
+				if alive[j] and not done[j] and max(m, d) < best[j]:
+					best[j], frm[j] = max(m, d), i
+					heapq.heappush(heap, (best[j], l + d, j))
+		if end < 0:
+			break
+		way = [end]
+		while frm[way[-1]] >= 0:
+			way.append(frm[way[-1]])
+		way = Q[way[::-1]]
+		d = np.linalg.norm(np.diff(way, axis=0), axis=1)
+		out.append((d.max(), way[int(d.argmax())], way))
+		alive &= cKDTree(way[:, :2]).query(P)[0] > 1.5
+	return out
+
+
+def to_top(holds, f):
+	"""Effort restant de chaque prise jusqu'au sommet (les longs mouvements coûtent cher) : boussole du robot de test."""
+	P = np.array([c[:2] for _, c in holds] + [(x, TOP - 0.04) for x in np.arange(-29, 29.1, 0.45)])
+	Q = np.column_stack([P, f.at(P[:, 0], P[:, 1] - 0.03)])
+	pairs = cKDTree(Q).query_pairs(1.0, output_type="ndarray")
+	L = np.linalg.norm(Q[pairs[:, 0]] - Q[pairs[:, 1]], axis=1)
+	n = len(P)
+	g = csr_matrix((L * (1 + 5 * np.maximum(L - 0.5, 0)), (pairs[:, 0], pairs[:, 1])), (n, n))
+	d = dijkstra(g, False, indices=np.arange(len(holds), n), min_only=True)
+	return [round(float(v), 2) if np.isfinite(v) else 999 for v in d[:len(holds)]]
 
 
 def falaise(seed=11):
 	rng = np.random.default_rng(seed)
 	r = rng.uniform
 	base = load_base()
-	tint, solids = {}, []
+	solids = []
 
-	def add(m, t=None):
-		m = m.as_original()
-		tint[m.original_id()] = r(0.3, 0.7) if t is None else t
-		solids.append(m)
-
-	def clear(x, y0, y1, half):
-		"""Aucune voie ne passe à moins de half de x entre y0 et y1."""
-		return all(abs(on_route(l, y) - x) > half for l, _, _ in ROUTES.values() for y in np.linspace(y0, y1, 7))
-
-	# 1) grandes formes, dans un repère plat : piliers, contreforts, toits, dalles ; les plus grosses entre les voies
-	add(M.cube([2 * X_EDGE + 8, 40, 4], True).translate([0, 14, -2.35]), 0.5)
-	big = 0
-	for _ in range(420):
-		x, kind = r(-X_EDGE, X_EDGE), rng.choice(["pilier", "contrefort", "toit", "dalle"], p=[0.27, 0.18, 0.25, 0.3])
-		if kind == "pilier":
-			w, h, out, y = r(1.6, 4.0), r(9, 20), r(0.5, 1.7), r(2, 26)
-		elif kind == "contrefort":
-			w, h, out, y = r(2.5, 6), r(4, 9), r(0.5, 1.6), r(0, 2.5)
-		elif kind == "toit":
-			w, h, out, y = r(2.5, 7), r(2.5, 6), r(0.4, 1.3), r(9, 27)
-		else:
-			w, h, out, y = r(3, 7), r(4, 11), r(0.1, 0.4), r(1, 28)
-		free = clear(x, y - h / 2 - 0.5, y + h / 2 + 0.5, w * 0.55 + 0.7)
-		if not free:
-			out = min(out, r(0.12, 0.32))
-			if rng.random() < 0.45:
-				continue
-		if out > 0.45:
-			if big > 62:
-				continue
-			big += 1
+	# 1) grandes formes, dans un repère plat : un mur, quelques piliers et contreforts
+	solids.append(M.cube([2 * X_EDGE + 8, 40, 4], True).translate([0, 14, -2.35]))
+	for _ in range(46):
+		x, kind = r(-X_EDGE, X_EDGE), rng.choice(["pilier", "contrefort", "dalle"], p=[0.3, 0.25, 0.45])
+		w, h, out, y, lean = {"pilier": (r(2.5, 5), r(10, 24), r(0.3, 1.1), r(2, 24), r(-4, 1)), "contrefort": (r(3, 8), r(4, 11), r(0.4, 1.4), r(0, 2.5), r(-14, -6)),
+				"dalle": (r(5, 12), r(6, 16), r(0.1, 0.5), r(2, 28), r(-5, 3))}[kind]
 		dep = out + 2.2
-		lean = {"pilier": r(-4, 2), "contrefort": r(-14, -5), "toit": r(2, 10), "dalle": r(-6, 6)}[kind]
-		R = rot(lean, r(-26, 26) if kind == "pilier" else r(-13, 13), r(-9, 9))
-		add(rock((w, h, dep), R, (x, y, out - dep / 2 - 0.35), rng, rng.integers(6, 11), (0.62, 0.9)))
+		solids.append(rock((w, h, dep), rot(lean, r(-16, 16), r(-9, 9)), (x, y, out - dep / 2 - 0.35), rng, rng.integers(4, 8), (0.7, 0.95)))
 	x = -X_EDGE  # bord du sommet : toujours en avant de la corniche, en grands blocs inégaux
 	while x < X_EDGE + 3:
-		w = r(1.6, 7.0)
-		add(rock((w * 1.35, r(1.0, 4.5), 3.2), rot(r(-4, 9), r(-10, 10), r(-8, 8)), (x + w / 2, TOP + r(-0.2, 0.4), r(-1.2, -0.8)), rng, 2, (0.88, 0.97)))
+		w = r(2.5, 9.0)
+		solids.append(rock((w * 1.35, r(1.5, 5), 3.2), rot(r(-4, 7), r(-8, 8), r(-6, 6)), (x + w / 2, TOP + r(-0.2, 0.4), r(-1.3, -0.95)), rng, 2, (0.88, 0.97)))
 		x += w
-	macro = Field(M.batch_boolean(solids, mf.OpType.Add), -X_EDGE, X_EDGE, -1, TOP + 0.5, 0.08)
-
-	# 2) rochers : dalles qui s'écaillent dans le sens de la grande forme, amas dans les creux
-	def stone(x, y, k, out, tilt):
-		F = macro.frame(x, y)
-		R = F @ rot(rng.normal(0, tilt), rng.normal(0, tilt), rng.normal(8, 12))
-		s = (k * r(0.7, 1.4), k * r(0.7, 1.9), k * r(0.5, 0.8))
-		c = np.array([x, y, float(macro.at(x, y, True)[0])]) - F[:, 2] * (s[2] * 0.5 - k * out)
-		add(rock(s, R, c, rng, rng.integers(3, 8)))
-
-	hollow = np.clip(gaussian_filter(macro.z, 1.0 / macro.st) - macro.z, 0, 0.6) ** 2
-	hollow[:, :] *= vnoise3(np.stack(np.meshgrid(np.arange(macro.w) * 0.02, np.arange(macro.h) * 0.02), -1).reshape(-1, 2) @ np.array([[1, 0, 0], [0, 1, 0]]), 1.0, 5).reshape(macro.h, macro.w) > -0.25
-	pick = rng.choice(hollow.size, 620, p=hollow.ravel() / hollow.sum())
-	for q in pick:  # blocs coincés dans les creux des grandes formes
-		x, y = macro.x0 + (q % macro.w) * macro.st, macro.y0 + (q // macro.w) * macro.st
-		if clear(x, y, y, 0.5) or rng.random() < 0.4:
-			stone(x, y, 0.55 * math.exp(rng.normal(0, 0.45)), r(0.0, 0.22), 11)
-	for _ in range(260):  # grandes dalles
-		stone(r(-X_EDGE, X_EDGE), r(0, TOP - 1), 2.2 * math.exp(rng.normal(0, 0.35)), r(0.01, 0.05), 8)
 	for _ in range(130):  # pied de la paroi
-		stone(r(-X_EDGE, X_EDGE), rng.normal(0.1, 0.25), 0.7 * math.exp(rng.normal(0, 0.4)), r(0.05, 0.3), 14)
-	print(len(solids), "rochers,", big, "grandes formes")
-	body = M.batch_boolean(solids, mf.OpType.Add).trim_by_plane([0, -1, 0], -(TOP + 0.4)).refine_to_length(0.4)
+		k = 0.7 * math.exp(rng.normal(0, 0.4))
+		solids.append(rock((k * r(0.8, 1.5), k * r(0.7, 1.3), k), rot(r(-14, 14), r(-14, 14), r(-14, 14)), (r(-X_EDGE, X_EDGE), rng.normal(0, 0.2), -0.3 + k * r(-0.3, 0)), rng, rng.integers(3, 8)))
+	body = M.batch_boolean(solids, mf.OpType.Add).trim_by_plane([0, -1, 0], -(TOP + 0.4)).trim_by_plane([0, 1, 0], -2.4).trim_by_plane([0, 0, 1], -3.0)
+
+	# 2) feuilles : la même surface, plus en avant, gardée seulement dans leur contour. L'épaisseur varie : par endroits
+	# le bord est franc, ailleurs la feuille se fond dans la paroi. Des plus grandes (dièdres) aux plus petites (réglettes).
+	#         nombre, largeur, hauteur, épaisseur, seuil de zone (plus haut : plus groupées)
+	LEVELS = [(26, (6, 14), (9, 24), 0.75, -9), (60, (3, 9), (4, 14), 0.4, -9), (130, (2, 6), (2, 8), 0.2, -0.35),
+			(440, (0.9, 3), (0.9, 4), 0.12, -0.1), (1050, (0.4, 1.4), (0.35, 1.7), 0.07, 0.05), (850, (0.25, 0.8), (0.2, 0.8), 0.045, 0.12)]
+	sides = []  # flancs des grandes feuilles : c'est là que courent les fissures
+	for n_l, (n, W, H, thick, lim) in enumerate(LEVELS):
+		pr, tries = [], 0
+		while len(pr) < n and tries < n * 12:
+			tries += 1
+			x, y = r(-X_EDGE, X_EDGE), r(-1, TOP)
+			if zone(x, y, 0.16, 41) * 0.65 + zone(x, y, 0.45, 42) * 0.35 + 0.35 * max(0, 1 - y / 4.5) < lim:  # zones cassées (le pied l'est toujours), dalles presque vides
+				continue
+			w, h = W[0] * (W[1] / W[0]) ** r(0, 1), H[0] * (H[1] / H[0]) ** r(0, 1)
+			pr.append(sheet(x, y, w, h, rng))
+			if n_l < 2:
+				sides.append((x + rng.choice([-1, 1]) * w * 0.4, y, h))
+		cut = M.batch_boolean(pr, mf.OpType.Add)
+		body = body.simplify(0.002).refine_to_length(max(0.35, 1.0 - n_l * 0.15))
+
+		def push(p):
+			q = np.array(p, float)
+			f = 0.5 / (1 + thick * 3) * (1 + n_l * 0.25)
+			t = (0.55 + zone(q[:, 0], q[:, 1], f, 60 + n_l)) if n_l < 2 else (0.3 + zone(q[:, 0], q[:, 1], f * 1.5, 60 + n_l) * 1.7)
+			q[:, 2] += thick * np.where(q[:, 2] < -2.5, 0, t)
+			return q
+		body = body + (body.warp_batch(push) ^ cut)
+		print("feuilles", n_l, len(pr), body.num_tri())
+		if n_l == 1:  # toits : la roche n'avance pas de plus de 20 cm d'un coup, le reste de la sous-face est en biais
+			fr = Field(body, -X_EDGE, X_EDGE, -1, TOP + 0.3, 0.05)
+			under = fr.z - 0.2
+			for j in range(fr.h - 2, -1, -1):
+				under[j] = np.maximum(under[j], under[j + 1] - 0.36 * fr.st)
+			fr.z = cv2.GaussianBlur(under, (5, 1), 0)
+
+			def fill(p):
+				q = np.array(p, float)
+				lim = fr.at(q[:, 0], np.clip(q[:, 1], -1, TOP))
+				q[:, 2] = np.where(q[:, 2] > -2.5, np.maximum(q[:, 2], lim), q[:, 2])
+				return q
+			body = body.refine_to_length(0.35).warp_batch(fill)
+	flat = Field(body, -X_EDGE, X_EDGE, -1, TOP + 0.3, 0.04)
+	subs = []
+	for k in range(75):  # longues fissures, le long des grands bords ou d'une cassure
+		x, y, h = sides[k % len(sides)] if k < 50 else (r(-X_EDGE, X_EDGE), r(3, 26), r(4, 12))
+		a = STEEP + rng.normal(0, 6) if rng.random() < 0.82 else FLAT + rng.normal(0, 6)
+		l, p, pts = min(h * r(0.6, 1.1), 16), np.array([x, y - h * 0.4]), []
+		n = max(4, int(l / 0.45))
+		for i in range(n + 1):
+			pts.append((p[0], p[1], 0.35 + 0.65 * math.sin(math.pi * min(1, max(0, i / n))) * r(0.8, 1.1)))
+			g = math.radians(a + rng.normal(0, 13))
+			p = p + 0.45 * np.array([math.cos(g), math.sin(g)])
+		pts = [q for q in pts if 0.2 < q[1] < TOP - 0.3 and abs(q[0]) < X_EDGE - 1]
+		if len(pts) > 3:
+			wd = rng.choice([0.03, 0.05, 0.075], p=[0.45, 0.35, 0.2])
+			subs += crack(pts, flat, wd, wd * 2.4)
+	body = (body - M.batch_boolean(subs, mf.OpType.Add)).simplify(0.002).refine_to_length(0.4)
 
 	def onto(p):  # déforme, puis pose sur la roche lisse du jeu
 		q = warp(p)
 		q[:, 2] += base(q[:, 0], q[:, 1])
 		return q
 	body = body.warp_batch(onto).trim_by_plane([0, -1, 0], -(TOP + 0.02)).trim_by_plane([0, 1, 0], -2.0)
-	# couloir des voies : le relief s'y tasse autour de sa moyenne (un toit d'un mètre devient un pas de 25 cm)
-	for _ in range(2):
-		f0 = Field(body, -X_EDGE, X_EDGE, -1, TOP + 0.5, 0.05)
-		f0.soft = gaussian_filter(f0.z, (1.7 / 0.05, 0.7 / 0.05), mode="nearest")
+	# vires : la roche avance de 45 cm sous une cassure à plat, et se fond vers le bas
+	cuts, H_L = [], [r(2.0, 3.2) for _ in LEDGES]
+	for (x, y, w), h in zip(LEDGES, H_L):
+		pts = [(-0.62 * w, 0), (-0.55 * w, -0.3 * h), (-0.3 * w, -0.7 * h), (-0.1 * w, -h), (0.25 * w, -0.85 * h), (0.5 * w, -0.35 * h), (0.6 * w, 0)]
+		cuts.append(M.extrude(mf.CrossSection([np.array(pts)]), 20).translate([x, y, -10]))
+		assert cuts[-1].volume() > 0, "contour de vire à l'envers"
 
-		def flatten(p):
-			q = np.array(p, float)
-			d = np.min([np.abs(q[:, 0] - np.interp(q[:, 1], [a[1] for a in l], [a[0] for a in l])) for l, _, _ in ROUTES.values()], axis=0)
-			t = np.clip((2.3 - d) / 1.3, 0, 1)
-			q[:, 2] += 0.55 * t * t * (3 - 2 * t) * np.minimum(f0.at(q[:, 0], q[:, 1], True) - q[:, 2], 1.5)
-			return q
-		body = body.warp_batch(flatten)
-	f0 = Field(body, -X_EDGE, X_EDGE, -1, TOP + 0.5, 0.05)
-	shelves = []
-	for x, y, w in LEDGES:  # vires : trois ou quatre blocs au même niveau, posés dans la paroi
-		for k in np.linspace(-0.5, 0.5, 4):
-			cx = x + k * w * 0.72
-			z = float(f0.at(np.linspace(cx - 0.5, cx + 0.5, 9), np.full(9, y + 0.3)).max())
-			b = rock((w * 0.42, r(0.9, 1.6), 2.2), rot(r(4, 14), r(-9, 9), r(-6, 6)), (cx, y - 0.25, z + r(0.16, 0.26) - 1.1), rng, 1, (0.92, 0.98))
-			shelves.append(b.trim_by_plane([0, -1, 0], -y))
-	body = body + M.batch_boolean(shelves, mf.OpType.Add)
+	def bulge(p):
+		q = np.array(p, float)
+		for (x, y, w), h in zip(LEDGES, H_L):
+			q[:, 2] += 0.45 * np.clip(1 - (y - q[:, 1]) / h, 0, 1) * np.clip(1 - (q[:, 1] - y - 0.5), 0, 1) * np.clip((0.75 * w - np.abs(q[:, 0] - x)) / (0.35 * w), 0, 1)
+		return q
+	body = body + (body.warp_batch(bulge) ^ M.batch_boolean(cuts, mf.OpType.Add))
 	f1 = Field(body, -X_EDGE, X_EDGE, -1, TOP + 0.5, 0.025)
-
-	# 3) prises : les mains alternent autour de la ligne, un petit appui de pied entre deux
-	plan = []
-	for name, (line, gap, style) in ROUTES.items():
-		style = style.split()
-		y, k = 0.95, 0
-		while y < TOP - 0.4:
-			side = 1 if k % 2 else -1
-			kind = "bac" if k % 6 == 5 else str(rng.choice(style))
-			plan.append((kind, on_route(line, y) + side * r(0.12, 0.34), y))
-			if k % 3 == 1:
-				plan.append(("reglette" if rng.random() < 0.7 else "rebord", on_route(line, y) + side * r(0.3, 0.6), y + r(-0.3, 0.05)))
-			y += gap * r(0.85, 1.15)
-			k += 1
-	for _ in range(520):  # hors des voies : de quoi passer, avec de grands vides
-		x, y = r(-29.5, 29.5), r(0.6, 29.2)
-		if vnoise3(np.array([[x, y, 0.0]]), 0.22, 41)[0] > -0.15:
-			plan.append((str(rng.choice(["reglette", "rebord", "trou", "ecaille", "pincee"], p=[0.35, 0.3, 0.12, 0.15, 0.08])), x, y))
-	adds, subs, holds, ids, taken = [], [], [], set(), {}
-
-	def busy(x, y, d):
-		i, j = int(x // 1), int(y // 1)
-		return any(math.hypot(x - a, y - b) < d for di in (-1, 0, 1) for dj in (-1, 0, 1) for a, b in taken.get((i + di, j + dj), ()))
-
-	def put(kind, x, y, room=0.21):
-		nonlocal subs
-		if any(abs(x - a) < w * 0.5 + 0.2 and -0.28 < y - b < 0.3 for a, b, w in LEDGES) or (21.4 < y < 27.6 and abs(x - crack_x(y)) < 0.12):
-			return
-		# on cherche tout près un endroit assez plan pour que la prise se voie entière
-		x, y = min(((x + dx, y + dy) for dx in (-0.14, 0, 0.14) for dy in (-0.12, 0, 0.12)), key=lambda q: float(
-				np.ptp(f1.at(q[0] + np.array([-0.18, 0, 0.18, 0, 0]), q[1] + np.array([0, -0.15, 0, 0.1, 0])))))
-		if busy(x, y, room):
-			return
-		taken.setdefault((int(x // 1), int(y // 1)), []).append((x, y))
-		F = f1.frame(x, y) @ rot(0, 0, float(np.clip(rng.normal(0, 8), -16, 16)))
-		c = np.array([x, y, float(f1.at(x, y)[0])])
-		if kind == "fissure":  # bout de fissure à main
-			a = math.radians(r(70, 110))
-			subs += crack([(x + math.cos(a) * t + r(-0.02, 0.02), y + math.sin(a) * t, 1 - 1.4 * abs(t)) for t in np.linspace(-0.6, 0.6, 5)], f1, 0.055, 0.14)
-		else:
-			for group, dest in zip(hold(kind, rng), (adds, subs)):
-				for m in group:
-					m = place(m, F, c).as_original()
-					ids.add(m.original_id())
-					dest.append(m)
-		holds.append((kind, c))
-		if rng.random() < 0.2:  # une fissure fine prolonge la prise dans le sens de la fracture
-			a, l = math.radians(rng.choice([80, -95, 10, 170]) + r(-12, 12)), r(0.5, 1.4)
-			subs += crack([(x + math.cos(a) * l * t + r(-0.03, 0.03), y + math.sin(a) * l * t + r(-0.03, 0.03), 1 - 0.85 * t) for t in (0, 0.3, 0.65, 1)], f1, 0.02, 0.05)
-	for q in plan:
-		put(*q)
-	# maillons manquants : tant qu'une voie demande un mouvement de plus de 62 cm, un rebord au milieu
-	for name, (line, _, _) in ROUTES.items():
-		for _ in range(60):
-			move, _, _, _, (x, y) = passage(name, line, holds, f1)
-			if move < 0.62:
-				break
-			put("rebord", x + r(-0.1, 0.1), y + r(-0.08, 0.08), 0.1)
-	subs += crack([(crack_x(y), y, 0.55 + 0.45 * math.sin(math.pi * np.clip((y - 21.3) / 6.4, 0, 1))) for y in np.arange(21.3, 27.8, 0.3)], f1, 0.075, 0.18)
-	for _ in range(80):  # longues fissures où planter un piton
-		x, y, a, l = r(-30, 30), r(1, 26), math.radians(rng.choice([82, 100, 15]) + r(-10, 10)), r(2, 5)
-		n = int(l / 0.35)
-		subs += crack([(x + math.cos(a) * 0.35 * k + 0.05 * math.sin(2.1 * k + x), min(y + math.sin(a) * 0.35 * k, 29.6), 1 - 0.8 * abs(2 * k / n - 1)) for k in range(n + 1)], f1, 0.03, 0.07)
-	for _ in range(420):  # cassures peu profondes, par groupes : la roche a son rythme, pas les prises seules
-		x, y = r(-X_EDGE, X_EDGE), r(0.6, TOP - 0.8)
-		if vnoise3(np.array([[x, y, 0.0]]), 0.3, 43)[0] > 0.0 and not busy(x, y, 0.5):
-			F = f1.frame(x, y) @ rot(0, 0, float(rng.choice([0, 0, 75, -100]) + rng.normal(5, 10)))
-			subs.append(place(scoop(r(0.7, 2.4), r(0.6, 2.0), r(0.03, 0.08), rng), F, (x, y, float(f1.at(x, y)[0]))))
-	# 4) usure : éclats arrachés sur les arêtes saillantes, grands et petits
-	jut = f1.z - gaussian_filter(f1.z, 0.3 / f1.st)
-	ys, xs = np.where((jut > 0.16) & (np.arange(f1.h)[:, None] * f1.st - 1 < TOP - 0.5))
-	for q in rng.choice(len(ys), 1500, replace=False):
-		x, y = f1.x0 + xs[q] * f1.st, f1.y0 + ys[q] * f1.st
-		if busy(x, y, 0.35) or any(abs(x - a) < w * 0.5 + 0.2 and abs(y - b) < 0.3 for a, b, w in LEDGES):
-			continue
-		s = 0.12 * math.exp(rng.normal(0, 0.7))
-		subs.append(rock((s, s * r(0.7, 2.2), s), rot(r(0, 360), r(0, 360), r(0, 360)), (x, y, f1.z[ys[q], xs[q]] + s * 0.12), rng, 6))
-	body = body + M.batch_boolean(adds, mf.OpType.Add)
-	body = (body - M.batch_boolean(subs, mf.OpType.Add)).simplify(0.003).refine_to_length(0.22).warp_batch(wobble).simplify(0.0035)
+	subs = crack([(crack_x(y), y, 0.55 + 0.45 * math.sin(math.pi * np.clip((y - 21.3) / 6.4, 0, 1))) for y in np.arange(21.3, 27.8, 0.3)], f1, 0.075, 0.18)
+	body = (body - M.batch_boolean(subs, mf.OpType.Add)).refine_to_length(0.25).warp_batch(wobble).simplify(0.005)
 	parts = sorted(body.decompose(), key=lambda q: -q.volume())
 	final = Field(parts[0], -X_EDGE, X_EDGE, -1, TOP + 0.5, 0.025)
-	# la prise est là où est le bord : on la recale sur la plus nette marche toute proche
-	g = np.arange(-0.08, 0.081, 0.02)
-	out, bad = [], 0
-	for kind, c in holds:
-		c = wobble(c[None])[0]
-		if kind not in ("fissure", "trou", "pincee"):
-			X, Y = (q.ravel() for q in np.meshgrid(c[0] + g, c[1] + g))
-			step = final.at(X, Y - 0.025) - final.at(X, Y + 0.05)
-			k = int(np.argmax(np.minimum(step, 0.09) - 0.25 * np.hypot(X - c[0], Y - c[1])))
-			c = np.array([X[k], Y[k], 0])
-		if readable(final, kind, c):
-			out.append((kind, c))
-		else:
-			bad += 1
-	print(len(out), "prises", {k: sum(h[0] == k for h in out) for k in TYPES}, ";", bad, "illisibles retirées ;", len(parts) - 1, "miettes")
-	for name, (line, _, _) in ROUTES.items():
-		print("voie", name, ": plus grand passage %.2f m à y = %.1f ; plus grand ressaut %.2f m à y = %.1f" % passage(name, line, out, final)[:4])
+	out = find_holds(final)
+	print(len(out), "prises", {k: sum(h[0] == k for h in out) for k in TYPES}, ";", len(parts) - 1, "miettes")
+	ways = passages(out, final)
+	for m, at, way in ways:
+		print("passage : plus long mouvement %.2f m à (%.1f, %.1f) ; départ x = %.1f, sortie x = %.1f" % (m, at[0], at[1], way[0, 0], way[-1, 0]))
+	with open(os.path.join(ROOT, "tests", "reste.json"), "w") as f:
+		json.dump(to_top(out, final), f)
 	i0 = int(round((X_EDGE - 30) / 0.025))
 	H = final.z[:, i0:i0 + 2401].copy()
 	yy = -1 + np.arange(H.shape[0]) * 0.025
 	print("trous", final.holes, "relief %.1f à %.1f m" % tuple(np.percentile((final.z - base(*np.meshgrid(final.x0 + np.arange(final.w) * 0.025, yy)))[(yy > 0) & (yy < 30)], (0.1, 99.9))))
+	if os.environ.get("APERCU"):  # aperçu ombré, sans le moteur : à gauche la roche, à droite les prises lues
+		gy, gx = np.gradient(cv2.GaussianBlur(H, (3, 3), 0), 0.025)
+		sh = np.clip((0.55 * -gx + 0.6 * -gy + 0.75) / np.sqrt(gx * gx + gy * gy + 1) * 200 + 25, 0, 255).astype(np.uint8)
+		im = cv2.cvtColor(sh, cv2.COLOR_GRAY2BGR)
+		pt = lambda q: (int((q[0] + 30) / 0.025), int((q[1] + 1) / 0.025))
+		im2 = im.copy()
+		for k, c in out:
+			cv2.circle(im2, pt(c), 4, {"bac": (0, 170, 0), "rebord": (0, 200, 230), "reglette": (0, 90, 255), "fissure": (255, 90, 0)}[k], -1)
+		for _, _, way in ways:
+			cv2.polylines(im2, [np.array([pt(q) for q in way])], False, (200, 0, 200), 3)
+		cv2.imwrite("/tmp/apercu.png", cv2.resize(cv2.flip(np.vstack([im2, im]), 0), None, fx=0.6, fy=0.6, interpolation=cv2.INTER_AREA))
 	write(os.path.join(ROOT, "rock", "paroi_jeu.bin"), v_arr([v_int(H.shape[1]), v_int(H.shape[0]), v_packed(32, H.astype(np.float32).reshape(-1)),
 			v_packed(35, np.array([h[1][:2] for h in out], np.float32)), v_packed(30, np.array([TYPES.index(h[0]) for h in out], np.int32)),
-			v_packed(30, np.array([h[1][1] > 4 and h[0] in ("rebord", "ecaille") and rng.random() < 0.2 for h in out], np.int32))]))
-	export(parts[0], parts[0].simplify(0.03), ids, tint, final, base, os.path.join(ROOT, "rock", "paroi_mesh.bin"))
+			v_packed(30, np.array([h[1][1] > 4 and h[0] == "rebord" and rng.random() < 0.1 for h in out], np.int32))]))
+	export(parts[0], parts[0].simplify(0.03), [], {}, final, base, os.path.join(ROOT, "rock", "paroi_mesh.bin"))
 
 
 if __name__ == "__main__":
