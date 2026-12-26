@@ -1,12 +1,13 @@
 # Feuille de route
 
-1. **Étape 18 — Animation et graphismes du grimpeur** (priorité du joueur) : `docs/ETAPE18.md`.
-2. **Étape 19 — La montagne entière** : plusieurs barres rocheuses générées comme la falaise actuelle, vires et
+1. **Étape 18 — Animation et graphismes du grimpeur** (faite) : `docs/ETAPE18.md`.
+2. **Étape 19 — Refaire la génération des parois** : `docs/ETAPE19.md`, nécessaire avant la montagne.
+3. **Étape 20 — La montagne entière** : plusieurs barres rocheuses générées comme la falaise actuelle, vires et
    sentiers entre elles, itinéraires de difficulté différente jusqu'au sommet, chargement par morceaux.
-3. **Étape 20 — Survie, comme dans Cairn** : faim, soif, chaleur, fatigue générale qui réduit l'endurance maximale ;
+4. **Étape 21 — Survie, comme dans Cairn** : faim, soif, chaleur, fatigue générale qui réduit l'endurance maximale ;
    sac limité (nourriture, eau, pitons, corde, réchaud) ; bivouac sur les vires (dormir, sauvegarder) ;
    ravitaillements trouvés dans la montagne.
-4. **Étape 21 — Météo** : jour et nuit, vent qui déséquilibre, pluie qui rend la roche glissante, froid en altitude
+5. **Étape 22 — Météo** : jour et nuit, vent qui déséquilibre, pluie qui rend la roche glissante, froid en altitude
    (lié à la survie), brouillard qui cache les voies.
 
 ## Idées à placer
