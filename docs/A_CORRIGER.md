@@ -57,3 +57,8 @@
 - Corrigé (19c) : voies en « échelle » : plus aucune voie ni prise ajoutée, la roche se fend et on lit ses bords.
 - À voir (19c) : aucune montée complète prouvée par le robot ; difficulté et lisibilité à juger au doigt ; fluidité et
   temps de chargement sur le téléphone (maillage de 31 Mo contre 20).
+- Corrigé : mains qui n'agrippaient pas (doigts 8 à 17 cm dans la roche, main raide au bout de l'avant-bras) : poignet qui se
+  plie, doigts refermés par-dessus le bord lu dans la roche ; pieds posés sur le bord ; tronc, tête, coudes et genoux
+  restent hors de la roche. Affichage seulement, règles de grimpe inchangées.
+- À voir : dans un angle rentrant serré, la main peut encore entrer de quelques centimètres ou rester un peu décollée.
+- À voir : rythme et fluidité des gestes (le joueur demande de revoir l'animation) : à juger après cette correction.

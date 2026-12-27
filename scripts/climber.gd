@@ -104,6 +104,8 @@ var _dt := 0.016
 var _vis_ok := false
 var _flat: Array[bool] = [false, false, false, false]  # pied à plat en adhérence sur la dalle
 var _vis_end: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+var _edge_at: Array[Vector3] = [Vector3.INF, Vector3.INF, Vector3.INF, Vector3.INF]  # ancrage pour lequel _edges est calculé
+var _edges := [[], [], [], []]
 var _vis_off := Vector3.ZERO
 var _vis_b := Vector3.ZERO
 var _vis_look := Vector3.ZERO
@@ -1196,6 +1198,20 @@ func _present(p: Array) -> Array:
 	var want: Vector3 = up if moving < 0 else (_vis_end[moving] if moving < LF else _vis_end[moving].lerp(up, 0.5))
 	_vis_look = _vis_look.lerp(want, 1.0 - exp(-_dt * 6.0))
 	look.look_at_p = _vis_look
+	# contact : où est le bord de la roche sous chaque main et chaque pied posés
+	look.rock = wall
+	look.tip = tiptoe
+	for i in 4:
+		if attached[i] and _delay[i] <= 0.0 and not (won and i >= LF):
+			if _edge_at[i] != anchor[i]:
+				_edge_at[i] = anchor[i]
+				_edges[i] = _edge(i)
+			look.hold[i] = _edges[i]
+			e2[i] = _vis_end[i] - ends[i] + _edges[i][0]
+		elif i < LF and controlled[i] and not shaking[i] and not hanging:  # main qui cherche : ouverte, le long de la roche
+			look.hold[i] = [_vis_end[i], (U - n * n.dot(U)).normalized(), n, 0.0]
+		else:
+			look.hold[i] = []
 	# mains : ouvertes pendant le geste, fermées selon la prise une fois posées
 	for i in 2:
 		var kind := 0
@@ -1214,6 +1230,41 @@ func _present(p: Array) -> Array:
 			kind = 3  # paumes à plat sur la corniche
 		look.grip[i] = kind
 	return p
+
+
+## Bord de roche tenu par le membre i autour de son ancrage : [point du bord, direction des doigts (vers le creux, le long
+## de la roche), normale de la roche, creux derrière le bord (m, 0 : pas de bord, main ou semelle à plat)].
+func _edge(i: int) -> Array:
+	var a := anchor[i]
+	var best := 0.015
+	var at := a
+	var f := Vector3.UP
+	if hold_id[i] == GROUND:
+		return [a + Vector3(0, -0.02, 0), f, Vector3.BACK, 0.05]
+	for s in ([Vector3.UP] if i >= LF else [Vector3.UP, Vector3.LEFT, Vector3.RIGHT]):
+		for k in range(-4, 11):  # de 5 cm avant à 12 cm après l'ancrage
+			var q: Vector3 = a + s * (k * 0.0125)
+			var b: Vector3 = q + s * 0.0375
+			var d := minf(wall.depth(q.x, q.y) - wall.depth(b.x, b.y), 0.08) - absf(k * 0.0125) * 0.15
+			if s != Vector3.UP:
+				d *= 0.6  # un bord à plat se tient mieux
+			if d > best:
+				best = d
+				at = q
+				f = s
+	var step := 0.0
+	var z := wall.depth(at.x, at.y)
+	if best > 0.015:
+		var b := at + f * 0.05
+		step = maxf(z - wall.depth(b.x, b.y), 0.01)
+		if f != Vector3.UP:
+			f = (f + Vector3.UP * 0.6).normalized()
+	at.z = z
+	var m := at - f * 0.07  # orientation de la roche juste avant le bord
+	var e := 0.05
+	var n := Vector3(wall.depth(m.x - e, m.y) - wall.depth(m.x + e, m.y), wall.depth(m.x, m.y - e) - wall.depth(m.x, m.y + e), 2.0 * e).normalized()
+	n = (n + wall.smooth_normal(m.x, m.y)).normalized()
+	return [at, (f - n * n.dot(f)).normalized(), n, step]
 
 
 func _render(chest: Vector3, pelvis: Vector3, head: Vector3, r: Vector3, roots: Array, mids: Array, ends: Array) -> void:

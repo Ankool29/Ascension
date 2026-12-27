@@ -49,6 +49,90 @@ var grip := [0, 0]            # par main : 0 ouverte, 1 crochet (bac), 2 doigts 
 var _fing := [Vector2(0.25, 0.2), Vector2(0.25, 0.2)]
 const GRIP_ANG := [Vector2(0.25, 0.2), Vector2(1.4, 1.3), Vector2(1.0, 0.75), Vector2(0.08, 0.05), Vector2(0.55, 0.6)]
 
+# Contact avec la roche. rock : la paroi (null en marche et en chute : le corps suit alors la pose sans l'éviter).
+var rock: Wall
+var hold := [[], [], [], []]  # par membre posé : [bord, direction des doigts, normale de la roche, creux derrière le bord (m)] ; vide : libre
+var tip := false              # sur la pointe des pieds
+const PALM_L := 0.126  # poignet -> naissance des doigts
+const FING_L := 0.043  # première phalange
+var _off := 0.0        # recul du corps pour ne pas entrer dans la roche (m)
+var _need := 0.0       # recul demandé par un genou ou un coude resté dans la roche
+var _sw := [0.0, 0.0, 0.0, 0.0]  # rotation du coude ou du genou autour de l'axe du membre
+var _hand := [Vector3.ZERO, Vector3.ZERO]  # angle choisi pour chaque main posée, revu toutes les 8 images
+var _hand_h := [Vector3.INF, Vector3.INF]
+var _hand_t := [0, 0]
+var _tp := [Vector3.INF, Vector3.INF, Vector3.INF, Vector3.INF]  # poignet ou cheville affiché
+var _tq := [Quaternion.IDENTITY, Quaternion.IDENTITY, Quaternion.IDENTITY, Quaternion.IDENTITY]
+
+
+## Enfoncement dans la roche d'une boule de rayon r (m, 0 : dehors).
+func _pen(p: Vector3, r: float) -> float:
+	return maxf(rock.depth(p.x, p.y) + r - p.z, 0.0)
+
+
+## Coude ou genou : l'articulation tourne autour de l'axe du membre pour que ni lui ni les segments n'entrent dans la roche.
+func _joint(i: int, a: Vector3, t: Vector3, l1: float, l2: float, pole: Vector3, dt: float) -> Vector3:
+	var j: Vector3 = Climber._ik(a, t, l1, l2, pole)[0]
+	if rock == null:
+		_sw[i] = 0.0
+		return j
+	var ax := (t - a).normalized()
+	var c := a + ax * ax.dot(j - a)
+	var v := j - c
+	var r1 := 0.05 if i < 2 else 0.08
+	var r2 := 0.045 if i < 2 else 0.06
+	var best := 0.0
+	var cost := INF
+	var left := 0.0
+	for k in 13:  # 0, puis de part et d'autre par pas de 25°
+		var g := deg_to_rad(25.0) * ((k + 1) / 2) * (1.0 if k % 2 == 0 else -1.0)
+		var q := c + v.rotated(ax, g)
+		var d := _pen(q, r1) + _pen(a.lerp(q, 0.6), r1) + _pen(q.lerp(t, 0.35), r2) + _pen(q.lerp(t, 0.7), r2)
+		var w := d * 12.0 + absf(g) * 0.12 + absf(g - _sw[i]) * 0.08
+		if w < cost:
+			cost = w
+			best = g
+			left = d
+		if k == 0 and d < 0.005:
+			break
+	_need = maxf(_need, left * 0.5)
+	_sw[i] = lerpf(_sw[i], best, 1.0 - exp(-dt * 12.0))
+	return c + v.rotated(ax, _sw[i])
+
+
+## Meilleur angle de la main posée (tour autour de la normale, poignet écarté de la roche) : le poignet et l'avant-bras restent
+## dehors, sans trop casser le poignet.
+func _hand_angle(j2: Vector3, f: Vector3, pn: Vector3, root: Vector3, edge: bool, thumb: float) -> Vector3:
+	var best := Vector3(0.0, 0.26, 0.0)
+	var cost := INF
+	for a in ([0.0, 0.35, -0.35, 0.7, -0.7] if edge else [0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5]):  # sur un bord, les doigts visent le creux
+		var f2 := f.rotated(pn, a)
+		var ax := f2.cross(pn).normalized()
+		var kn := j2 - f2.rotated(ax, 0.5 if edge else 0.05) * FING_L
+		for t in [0.2, 0.5, 0.85, 1.2]:
+			var hd := f2.rotated(ax, -t)
+			var w := kn - hd * PALM_L
+			var th := kn - hd * 0.05 + f2.cross(pn) * 0.06 * thumb
+			var c := (_pen(kn, 0.02) + _pen(th, 0.02) + _pen(kn - hd * 0.07, 0.03) + _pen(w, 0.045) + _pen(w.lerp(root, 0.25), 0.045) + _pen(w.lerp(root, 0.5), 0.045)) * 12.0
+			c += absf(a) * 0.2 + t * 0.2 + maxf(hd.angle_to(w - root) - 1.0, 0.0) * 0.8
+			if c < cost:
+				cost = c
+				# z : ce qui resterait enfoncé ; la main entière ressort d'autant
+				best = Vector3(a, t, minf(maxf(_pen(kn, 0.02), maxf(_pen(kn - hd * 0.07, 0.03), _pen(w, 0.045))), 0.07))
+	return best
+
+
+## Rapproche le poignet ou la cheville affiché de sa place, sans saut quand la prise change.
+func _ease(i: int, p: Vector3, b: Basis, dt: float) -> void:
+	var q := b.orthonormalized().get_rotation_quaternion()
+	if rock == null or _tp[i] == Vector3.INF or (_tp[i] as Vector3).distance_to(p) > 0.8:
+		_tp[i] = p
+		_tq[i] = q
+		return
+	var k := 1.0 - exp(-dt * 22.0)
+	_tp[i] = (_tp[i] as Vector3).lerp(p, k)
+	_tq[i] = (_tq[i] as Quaternion).slerp(q, k)
+
 
 func _ready() -> void:
 	var model := MODEL.instantiate()
@@ -115,6 +199,8 @@ func _ready() -> void:
 func relax() -> void:
 	look_at_p = Vector3.INF
 	grip = [4, 4]
+	rock = null
+	hold = [[], [], [], []]
 
 
 static func _sphere(r: float, seg: int, rings: int) -> SphereMesh:
@@ -163,12 +249,28 @@ func _pose(n: String, pos: Vector3, f: Basis, k := 1.0) -> Basis:
 ## toes : pointes des pieds ; closed : main fermée sur une prise ; cols : couleur (fatigue) de chaque membre.
 func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Vector3, roots: Array, mids: Array,
 		ends: Array, toes: Array, closed: Array, cols: Array, pitons: int, tired: float) -> void:
+	var dt := minf(get_process_delta_time(), 0.066)
 	var fr := minf(get_process_delta_time() * 60.0, 4.0)  # images de 1/60 s écoulées (écran 60 ou 120 Hz)
 	var u := (chest - pelvis).normalized()
 	var nc := rc.cross(u).normalized()
 	rc = u.cross(nc).normalized()
 	var nh := rh.cross(u).normalized()
 	rh = u.cross(nh).normalized()
+	# le corps recule tant que la poitrine, le ventre, les épaules, le bassin ou le casque entreraient dans la roche
+	if rock != null:
+		var want := _need
+		for a in [[chest - nc * 0.1 + rc * 0.09, 0.08], [chest - nc * 0.1 - rc * 0.09, 0.08], [chest + u * 0.12 - nc * 0.08, 0.08], [roots[0], 0.08], [roots[1], 0.08],
+				[(chest + pelvis) * 0.5 - nc * 0.07, 0.08], [pelvis - nh * 0.04 + rh * 0.09, 0.1], [pelvis - nh * 0.04 - rh * 0.09, 0.1],
+				[chest + u * 0.3 - nc * 0.04, 0.14]]:
+			want = maxf(want, _pen(a[0], a[1]))
+		_need = 0.0
+		_off = lerpf(_off, minf(want, 0.3), 1.0 - exp(-dt * (25.0 if want > _off else 4.0)))
+	else:
+		_off = 0.0
+	var back := Vector3.BACK * _off
+	chest += back
+	pelvis += back
+	roots = roots.map(func(v: Vector3) -> Vector3: return v + back)
 	# buste : bassin, taille, cage, cou et tête enchaînés, chacun dans son orientation
 	var p: Vector3 = (roots[2] + roots[3]) * 0.5
 	var q := _pose("hips", p, _frame(u, rh))
@@ -223,18 +325,46 @@ func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Ve
 			var lf := (_at("hand." + s) - _at("loarm." + s)).length()
 			var lp := (palm - _at("hand." + s)).length()
 			var k: float = (Climber.L1[i] + Climber.L2[i]) / (lu + lf + lp)
-			var el: Vector3 = Climber._ik(root, end, lu * k, (lf + lp) * k, mids[i] - root)[0]
-			var fd := (end - el).normalized()
-			var w: Vector3 = el + fd * lf * k
+			var pole: Vector3 = mids[i] + back - root
+			var mir := 1.0 if i == 0 else -1.0
+			var g: Vector2 = GRIP_ANG[grip[i]]
+			var el: Vector3
+			var fh: Basis
+			var pn := -nc
+			if (hold[i] as Array).is_empty():  # main libre : dans le prolongement de l'avant-bras
+				el = Climber._ik(root, end, lu * k, (lf + lp) * k, pole)[0]
+				var fd := (end - el).normalized()
+				fh = _frame(fd, pn.cross(fd) * mir)
+				_ease(i, el + fd * lf * k, fh, dt)
+			else:  # main posée : les doigts passent par-dessus le bord, la paume contre la roche, le poignet se plie
+				var h: Array = hold[i]
+				var f: Vector3 = h[1]
+				pn = -h[2]
+				var edge: bool = h[3] > 0.0
+				var j2: Vector3 = end + f * 0.014 - pn * (maxf(0.05 - h[3], 0.0) + 0.004) if edge else end - pn * 0.016 + f * 0.05
+				_hand_t[i] -= 1
+				if _hand_t[i] <= 0 or (_hand_h[i] as Vector3).distance_to(h[0]) > 0.05:
+					_hand_t[i] = 8
+					_hand_h[i] = h[0]
+					_hand[i] = _hand_angle(j2, f, pn, root, edge, -mir)
+				j2.z += _hand[i].z
+				f = f.rotated(pn, _hand[i].x)
+				var ax := f.cross(pn).normalized()  # tourner autour de ax amène les doigts vers la roche
+				var curl := 0.5 if edge else 0.05
+				var hd := f.rotated(ax, -_hand[i].y)
+				var d1 := f.rotated(ax, curl)
+				fh = _frame(hd, pn.cross(hd) * mir)
+				g = Vector2(curl + _hand[i].y, 1.15 if edge else 0.05)
+				_ease(i, j2 - d1 * FING_L - hd * PALM_L, fh, dt)
+			var w: Vector3 = _tp[i]
+			k = maxf(k, minf((w - root).length() / ((lu + lf) * 0.998), k * 1.08))
+			el = _joint(i, root, w, lu * k, lf * k, pole, dt)
 			var h := _hinge(el - root, w - el, (el - root).normalized().cross(-nc))
 			_pose("uparm." + s, root, _frame(el - root, h), k)
 			_pose("loarm." + s, el, _frame(w - el, h), k)
-			# main : paume vers la paroi, doigts fermés sur la prise ou ouverts quand elle cherche
-			var pn := -nc
-			var fh := _frame(fd, pn.cross(fd) * (1.0 if i == 0 else -1.0))
+			fh = Basis(_tq[i] as Quaternion)
 			var qh := _pose("hand." + s, w, fh)
 			var sg := signf(fh.z.dot(pn))
-			var g: Vector2 = GRIP_ANG[grip[i]]
 			_fing[i] = (_fing[i] as Vector2).lerp(g, 1.0 - pow(0.7, fr))  # les doigts se ferment en quelques images
 			var a1: float = _fing[i].x * sg
 			var a2: float = _fing[i].y * sg
@@ -246,11 +376,31 @@ func render(chest: Vector3, pelvis: Vector3, _head: Vector3, rc: Vector3, rh: Ve
 			var lt := (_at("shin." + s) - _at("thigh." + s)).length()
 			var ls := (_at("foot." + s) - _at("shin." + s)).length()
 			var k: float = (Climber.L1[i] + Climber.L2[i]) / (lt + ls)
-			var kn: Vector3 = Climber._ik(root, end, lt * k, ls * k, mids[i] - root)[0]
-			var h := _hinge(kn - root, end - kn, (kn - root).normalized().cross(nc))
+			var pole: Vector3 = mids[i] + back - root
+			var fb := Basis()
+			if (hold[i] as Array).is_empty():
+				var kn0: Vector3 = Climber._ik(root, end, lt * k, ls * k, pole)[0]
+				fb = _frame(toes[i] - end, _hinge(kn0 - root, end - kn0, (kn0 - root).normalized().cross(nc)))
+				_ease(i, end, fb, dt)
+			else:  # pied posé : l'avant de la semelle sur le bord, ou à plat contre la dalle
+				var h: Array = hold[i]
+				var inn := Vector3(-h[2].x, 0.0, -h[2].z).normalized()
+				inn = inn.rotated(Vector3.UP, 0.25 if i == 2 else -0.25)  # pointes un peu ouvertes
+				var t: Vector3 = inn if h[3] > 0.0 else (h[1] * 0.75 + inn * 0.65).normalized()
+				if tip:
+					t = (t + Vector3.DOWN * 0.55).normalized()
+				var up: Vector3 = Vector3.UP if h[3] > 0.0 else h[2]
+				up = (up - t * up.dot(t)).normalized()
+				var past := minf(h[3] - 0.01, 0.045) if h[3] > 0.0 else 0.0
+				fb = _frame(t, t.cross(-up))
+				_ease(i, end - t * (0.205 - past) + up * 0.062, fb, dt)
+			var an: Vector3 = _tp[i]
+			k = maxf(k, minf((an - root).length() / ((lt + ls) * 0.998), k * 1.06))
+			var kn := _joint(i, root, an, lt * k, ls * k, pole, dt)
+			var h := _hinge(kn - root, an - kn, (kn - root).normalized().cross(nc))
 			_pose("thigh." + s, root, _frame(kn - root, h), k)
-			_pose("shin." + s, kn, _frame(end - kn, h), k)
-			_pose("foot." + s, end, _frame(toes[i] - end, h))
+			_pose("shin." + s, kn, _frame(an - kn, h), k)
+			_pose("foot." + s, an, Basis(_tq[i] as Quaternion))
 	for i in 4:
 		body_mat.set_shader_parameter("limb%d" % i, cols[i])
 	# équipement
