@@ -60,5 +60,9 @@
 - Corrigé : mains qui n'agrippaient pas (doigts 8 à 17 cm dans la roche, main raide au bout de l'avant-bras) : poignet qui se
   plie, doigts refermés par-dessus le bord lu dans la roche ; pieds posés sur le bord ; tronc, tête, coudes et genoux
   restent hors de la roche. Affichage seulement, règles de grimpe inchangées.
-- À voir : dans un angle rentrant serré, la main peut encore entrer de quelques centimètres ou rester un peu décollée.
-- À voir : rythme et fluidité des gestes (le joueur demande de revoir l'animation) : à juger après cette correction.
+- Corrigé : poses impossibles (cheville tordue, bras à travers un bombement, avant-bras étiré, mains trop croisées). Chaque
+  membre posé cherche maintenant sa pose (articulations, longueur des os, roche) et le corps du jeu lui-même s'écarte de la
+  roche. Contrôle `tests/poses.sh` : 95 % de poses fautives avant, 9 % après (438 poses) ; hauteur du robot inchangée.
+- À voir : 9 % de poses encore fautives : jambe ou pied qui entre de 5 à 10 cm, main qui flotte au-dessus de sa prise dans un
+  angle serré ; genou qui saute parfois d'un coup.
+- À voir : rythme et fluidité des gestes : à juger après cette correction.

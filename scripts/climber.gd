@@ -340,6 +340,11 @@ func _reach_point(i: int, p: Vector3, root: Vector3, n: Vector3) -> bool:
 	var v: Vector2 = (Vector2(d.dot(pl[1]), d.dot(pl[0])) - REST[i]) / (REACH[i] + b)
 	if v.length() > 1.0:  # le stick doit pouvoir l'atteindre
 		return false
+	for k in [0.45, 0.75]:  # un bombement entre l'épaule et la prise oblige le corps à s'écarter : reste-t-elle à portée ?
+		var q := p.lerp(root, k)
+		var out: float = (wall.depth(q.x, q.y) + 0.03 - q.z) / k
+		if out > 0.0 and p.distance_to(root + Vector3.BACK * out) > reach(i) * 1.02 + b + 0.08:
+			return false
 	var lo := _local(i, root, p, n)
 	return _zone(i, lo, twist).distance_to(lo) < 0.06
 
@@ -622,7 +627,7 @@ static func _zone(i: int, o: Vector2, tw := 0.0) -> Vector2:
 		x = clampf(x, LEG_IN - 0.23 * prof, 0.45 + 0.6 * maxf(0.0, -y))
 	else:
 		y = maxf(y, ARM_LOW)
-		x = maxf(x, ARM_IN - 0.35 * clampf(y / 0.4, 0.0, 1.0) - 0.25 * prof)
+		x = maxf(x, ARM_IN - 0.18 * clampf(y / 0.4, 0.0, 1.0) - 0.15 * prof)
 	var mn: float = MIN_FOLD[i]
 	if Vector2(x, y).length() < mn:  # pli maximal du genou ou du coude : on s'éloigne vers le bas (pied) ou le haut (main)
 		var h := sqrt(maxf(mn * mn - x * x, 0.0))
@@ -838,6 +843,10 @@ func _solve_body(delta: float) -> void:
 	var b := _bonus()
 	for it in 8:
 		_constrain(r, b)
+	for i in [LH, RH]:  # en dernier : une main posée ne quitte pas sa prise, quitte à frôler la roche
+		if attached[i]:
+			var d := anchor[i] - _root(i, B, U, r)
+			B += d.normalized() * maxf(d.length() - reach(i) - b - 0.08, 0.0)
 	if hanging:  # la corde (ou la longe) ne laisse pas s'éloigner du piton
 		var d := harness() - _hang_p
 		if d.length() > _hang_r:
@@ -871,9 +880,36 @@ func _constrain(r: Vector3, bonus: float) -> void:
 		if z.distance_to(lo) > 0.001:
 			var pl := _plane(n)
 			B += pl[1] * ((lo.x - z.x) * SIDE[i]) + pl[0] * (lo.y - z.y)
-	var s := wall.max_depth(B.x, B.y) + 0.12
-	if B.z < s:
-		B.z = s
+	_clear(r)
+
+
+## Le corps reste hors de la roche : buste, bassin, casque, et la ligne de chaque membre posé (un bras tendu ne traverse pas
+## un bombement : c'est le corps qui s'écarte).
+func _clear(r: Vector3) -> void:
+	var rc := _turned(r, U, twist * 0.9)
+	var nc := rc.cross(U)
+	var push := maxf(wall.max_depth(B.x, B.y) + 0.12 - B.z, 0.0)
+	var slide := 0.0
+	for a in [[0.2, -0.1, 0.09, 0.08], [0.2, -0.1, -0.09, 0.08], [0.32, -0.08, 0.0, 0.08], [0.24, 0.0, 0.19, 0.08], [0.24, 0.0, -0.19, 0.08],
+			[-0.03, -0.07, 0.0, 0.08], [-0.26, -0.04, 0.09, 0.1], [-0.26, -0.04, -0.09, 0.1], [0.5, -0.04, 0.0, 0.14]]:
+		var p: Vector3 = B + U * a[0] + nc * a[1] + rc * a[2]
+		var d: float = wall.depth(p.x, p.y) + a[3] - p.z
+		if d > 0.06:  # contre le flanc d'un bloc : on se décale plutôt que de reculer
+			for x in [0.05, -0.05, 0.1, -0.1]:
+				if wall.depth(p.x + x, p.y) + a[3] - p.z < 0.02:
+					slide += x * 0.5
+					d = 0.0
+					break
+		push = maxf(push, d)
+	for i in 4:
+		if attached[i]:
+			var e := _joint_end(i)
+			var root := _root(i, B, U, r)
+			for k in [0.45, 0.75]:
+				var p := e.lerp(root, k)
+				push = maxf(push, minf(wall.depth(p.x, p.y) + 0.05 - p.z, 0.15) / k * 0.7)
+	B.z += push
+	B.x += clampf(slide, -0.06, 0.06)
 
 
 func _update_lit(n: Vector3) -> void:
@@ -1200,7 +1236,6 @@ func _present(p: Array) -> Array:
 	look.look_at_p = _vis_look
 	# contact : où est le bord de la roche sous chaque main et chaque pied posés
 	look.rock = wall
-	look.tip = tiptoe
 	for i in 4:
 		if attached[i] and _delay[i] <= 0.0 and not (won and i >= LF):
 			if _edge_at[i] != anchor[i]:
@@ -1253,6 +1288,12 @@ func _edge(i: int) -> Array:
 				at = q
 				f = s
 	var step := 0.0
+	if best > 0.015:  # on redescend jusqu'à la roche qui avance le plus : la marche est étalée sur 2,5 à 5 cm de carte
+		for k in 6:
+			var q := at - f * 0.0125
+			if wall.depth(q.x, q.y) < wall.depth(at.x, at.y) + 0.008:
+				break
+			at = q
 	var z := wall.depth(at.x, at.y)
 	if best > 0.015:
 		var b := at + f * 0.05
